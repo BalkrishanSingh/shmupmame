@@ -186,7 +186,6 @@ Remaining Video issues
 
 Timing
  - Experimental SH7709S cache/memory timing
- - Requires to measure screen raw params for correct video timing?
 
 Removed games
  - 31/12/2021, Akai Katana and Dodonpachi Saidaioujou were removed at the request of the current
@@ -218,6 +217,7 @@ public:
 		m_blitter(*this, "blitter"),
 		m_nand(*this, "nand"),
 		m_eeprom(*this, "eeprom"),
+		m_ymz770(*this, "ymz770"),
 		m_ram(*this, "mainram"),
 		m_rombase(*this, "maincpu"),
 		m_eepromout(*this, "EEPROMOUT"),
@@ -235,15 +235,30 @@ public:
 	void init_pinkswts();
 	void init_deathsml();
 	void init_ddpdfk();
+	void init_ddpdfkl2(); // shmupmame
+	void init_mmporkl2(); // shmupmame
 
 protected:
 	virtual void machine_reset() override ATTR_COLD;
+
+	// shmupmame
+	void screen_vblank_loop2(int state);
+	bool m_dfk_loop2 = false;
+	bool m_dfk_loop2_set = false;
+	bool m_dfk_done = false;
+	int m_dfk_counter = 0;
+	int m_dfk_init_counter = 0;
+
+	// shmupmame
+	bool m_mmp_loop2 = false;
+	u32 m_mmp_prev_stage = 0;
 
 private:
 	required_device<sh7709s_device> m_maincpu;
 	required_device<cv1k_blitter_device> m_blitter;
 	required_device<samsung_k9f1g08u0m_device> m_nand;
 	required_device<rtc9701_device> m_eeprom;
+	required_device<ymz770_device> m_ymz770;
 
 	required_shared_ptr<u64> m_ram;
 	required_region_ptr<u64> m_rombase;
@@ -257,6 +272,7 @@ private:
 	void flash_io_w(offs_t offset, u8 data);
 	u8 serial_rtc_eeprom_r(offs_t offset);
 	void serial_rtc_eeprom_w(offs_t offset, u8 data);
+	void sound_w(offs_t offset, u8 data);
 	u64 flash_port_e_r();
 
 	u64 speedup_r();
@@ -273,14 +289,28 @@ private:
 
 // FLASH interface
 
+// cv1k flash timing notes:
+// - For early titles this has less of an impact
+// - The times this is mostly visible is during midboss final patterns and certain boss patterns
+// - Latter titles lean more and more on mid stage load sequences where combined with the
+//   unneeded cache flush cause a lot of stage slowdown
+// - This behavior is exhibited in quite a bit of bosses, one big example is Pink Sweets final
+//   boss rainbow pattern where it causes the game to pause for an extended number of frames
+//   resulting in very staggered slowdown. Knowingly or unknowingly this in some cases causes
+//   or smooths some slowdown such as some patterns on the Mushi Futari Stage 5 boss
+// - Flash ready time doesn't account for a ton of time (~2500 cycles) but once the flash is ready
+//   to be read each read is done a byte at a time from an uncached area each taking ~10 cycles
+//   (2 base + 3 wait states) = 5 bus cycles -> 10 cpu cycles
 u64 cv1k_state::flash_port_e_r()
 {
 	return ((!m_nand->is_busy() ? 0x20 : 0x00)) | 0xdf;
 }
 
-
+// The cv1k_map is in physical addresses, the titles access registers from
+// uncached region 5 0xB...
 u8 cv1k_state::flash_io_r(offs_t offset)
 {
+	m_maincpu->update_access_cycles(0xB0000000 + offset, false);
 	switch (offset)
 	{
 		default:
@@ -302,6 +332,7 @@ u8 cv1k_state::flash_io_r(offs_t offset)
 
 void cv1k_state::flash_io_w(offs_t offset, u8 data)
 {
+	m_maincpu->update_access_cycles(0xB0000000 + offset, true);
 	switch (offset)
 	{
 		default:
@@ -328,6 +359,7 @@ void cv1k_state::flash_io_w(offs_t offset, u8 data)
 // if this code returns bad values it has gfx corruption.  the ibarablka set doesn't do this?!
 u8 cv1k_state::serial_rtc_eeprom_r(offs_t offset)
 {
+	m_maincpu->update_access_cycles(0xB0c00000 + offset, false);
 	switch (offset)
 	{
 		case 0x01:
@@ -340,6 +372,7 @@ u8 cv1k_state::serial_rtc_eeprom_r(offs_t offset)
 
 void cv1k_state::serial_rtc_eeprom_w(offs_t offset, u8 data)
 {
+	m_maincpu->update_access_cycles(0xB0c00000 + offset, true);
 	switch (offset)
 	{
 		case 0x01:
@@ -356,14 +389,20 @@ void cv1k_state::serial_rtc_eeprom_w(offs_t offset, u8 data)
 	}
 }
 
+// Sound writes are also done to an uncached area so they should take a penalty hit
+void cv1k_state::sound_w(offs_t offset, u8 data)
+{
+	m_maincpu->update_access_cycles(0xB0400000 + offset, true);
+	m_ymz770->write(offset, data);
+}
 
 void cv1k_state::base_map(address_map &map)
 {
 	map(0x10000000, 0x10000007).rw(FUNC(cv1k_state::flash_io_r), FUNC(cv1k_state::flash_io_w));
-	map(0x10400000, 0x10400007).w("ymz770", FUNC(ymz770_device::write));
+	map(0x10400000, 0x10400007).w(FUNC(cv1k_state::sound_w));
 	map(0x10c00000, 0x10c00007).rw(FUNC(cv1k_state::serial_rtc_eeprom_r), FUNC(cv1k_state::serial_rtc_eeprom_w));
 //  map(0x18000000, 0x18000057) // blitter, installed on reset
-	map(0xf0000000, 0xf0ffffff).ram(); // mem mapped cache (sh3 internal?)
+	map(0xf0000000, 0xf0ffffff).ram(); // Memory mapped sh3 cache entry array
 }
 
 void cv1k_state::cv1k_map(address_map &map)
@@ -530,8 +569,67 @@ static INPUT_PORTS_START( mmmbanc )
 	PORT_DIPSETTING(    0x00, DEF_STR( On ) )
 INPUT_PORTS_END
 
+// shmupmame
+void cv1k_state::screen_vblank_loop2(int state)
+{
+	if (state && m_mmp_loop2)
+	{
+		// Muchi Muchi Pork: the game resets its global stage index (0-4 loop 1, 5-9 loop 2) to -1 and then 0 when a
+		// real game starts (the attract demo never does this). On that frame, jump to loop 2 stage 1 the same way the
+		// game does at the end of loop 1: stage index 5 + loop counter 1. Also start at max shot level (3, 6 P items).
+		address_space &space = m_maincpu->space(AS_PROGRAM);
+		const u32 stage = space.read_dword(0xc53ee24);
+		if (m_mmp_prev_stage == 0xffffffff && stage == 0 && space.read_dword(0xc48201c) == 0)
+		{
+			space.write_dword(0xc53ee24, 5); // global stage index: loop 2 stage 1
+			space.write_dword(0xc48201c, 1); // loop counter
+			for (offs_t p : { 0xc510d00, 0xc510f4c }) // P1, P2 player structs
+			{
+				space.write_byte(p + 0x33, 3); // shot level (max)
+				space.write_byte(p + 0x43, 6); // P items collected
+			}
+		}
+		m_mmp_prev_stage = stage;
+		return;
+	}
+
+	if (!state || !m_dfk_loop2)
+		return;
+
+	if (m_dfk_init_counter < 2000)
+	{
+		m_dfk_init_counter++;
+		return;
+	}
+
+	address_space &space = m_maincpu->space(AS_PROGRAM);
+	const u8 credits = space.read_byte(0xc1e0d7f);
+
+	if (credits >= 0x01 && !m_dfk_loop2_set)
+	{
+		m_dfk_loop2_set = true;
+		m_dfk_counter = 0;
+	}
+
+	if (m_dfk_loop2_set && m_dfk_counter < 180)
+		m_dfk_counter++;
+
+	if (m_dfk_counter >= 180 && !m_dfk_done)
+	{
+		space.write_dword(0xc5c1f38, 0x00000001); // loop 2
+		space.write_byte(0xc5c1e1d, 0x01);        // strong style
+		m_dfk_done = true;
+	}
+}
+
 void cv1k_state::machine_reset()
 {
+	m_dfk_loop2_set = false;
+	m_dfk_done = false;
+	m_dfk_counter = 0;
+	m_dfk_init_counter = 0;
+	m_mmp_prev_stage = 0;
+
 	m_blitter->set_rambase(reinterpret_cast<u16 *>(m_ram.target()));
 	m_blitter->install_handlers(m_maincpu->space(AS_PROGRAM), 0x18000000, 0x18000057);
 	m_blitter->reset();
@@ -560,16 +658,19 @@ void cv1k_state::cv1k(machine_config &config)
 
 	/* video hardware */
 	screen_device &screen(SCREEN(config, "screen", SCREEN_TYPE_RASTER));
-	screen.set_refresh(HZ_TO_ATTOSECONDS(60.024)); // measured from ibara PCB rates - 60.024Hz, 262 total lines
-	screen.set_vblank_time(ATTOSECONDS_IN_USEC(0));
-	screen.set_size(512, 512);
-	screen.set_visarea(0, 320-1, 0, 240-1);
+	// Measured from futari15 PCB.
+	// 262 total lines, vsync pulse is 3 lines. 19 non-sync lines are empty.
+	// Each line is 407 pixels, hsync pulse is 29 pixels. 58 non-sync pixels are empty.
+	// Framerate is 60.0183806291 Hz (6,400,000 / (262 * 407) ).
+	screen.set_raw(12.8_MHz_XTAL / 2, 407, 0, 320, 262, 0, 240);
 	screen.set_screen_update(m_blitter, FUNC(cv1k_blitter_device::screen_update));
+	screen.screen_vblank().set(FUNC(cv1k_state::screen_vblank_loop2)); // shmupmame
 
 	SPEAKER(config, "mono").front_center();
 	YMZ770(config, "ymz770", 16.384_MHz_XTAL).add_route(1, "mono", 1.0); // only Right output used, Left is not connected
 
 	CV1K_BLITTER(config, m_blitter);
+	m_blitter->set_maincpu(m_maincpu); // timing tracking of uncached blitter r/w access
 	m_blitter->set_screen("screen");
 	m_blitter->port_r_callback().set_ioport("DSW");
 	m_blitter->set_mainramsize(0x800000);
@@ -846,6 +947,19 @@ ROM_START( mmpork )
 	ROM_LOAD16_WORD_SWAP( "u24", 0x400000, 0x400000, CRC(ce83d07b) SHA1(a5947467c8f5b7c4b0ad8e32df2ee29b787e355f) )
 ROM_END
 
+ROM_START( mmporkl2 ) // shmupmame
+	ROM_REGION( 0x400000, "maincpu", ROMREGION_ERASEFF)
+	ROM_LOAD16_WORD_SWAP( "u4", 0x000000, 0x200000, CRC(d06cfa42) SHA1(5707feb4b3e5265daf5926f38c38612b24106f1f) ) // (2007/ 4/17 MASTER VER.)
+	ROM_RELOAD(0x200000,0x200000)
+
+	ROM_REGION( 0x8400000, "nand", ROMREGION_ERASEFF)
+	ROM_LOAD( "u2", 0x000000, 0x8400000, CRC(1ee961b8) SHA1(81a2eba704ac1cf7fc44fa7c6a3f50e3570c104f) ) // (2007/ 4/17 MASTER VER.)
+
+	ROM_REGION( 0x800000, "ymz770", ROMREGION_ERASEFF)
+	ROM_LOAD16_WORD_SWAP( "u23", 0x000000, 0x400000, CRC(4a4b36df) SHA1(5db5ce6fa47e5ca3263d4bd19315890c6d29df66) )
+	ROM_LOAD16_WORD_SWAP( "u24", 0x400000, 0x400000, CRC(ce83d07b) SHA1(a5947467c8f5b7c4b0ad8e32df2ee29b787e355f) )
+ROM_END
+
 ROM_START( mmmbanc )
 	ROM_REGION( 0x400000, "maincpu", ROMREGION_ERASEFF)
 	ROM_LOAD16_WORD_SWAP( "u4", 0x0000, 0x200000, CRC(5589d8c6) SHA1(43fbdb0effe2bc0e7135698757b6ee50200aecde) ) // (2007/06/05 MASTER VER.)
@@ -939,6 +1053,18 @@ ROM_START( ddpdfk )
 	ROM_LOAD16_WORD_SWAP( "u24", 0x400000, 0x400000, CRC(a6178c2c) SHA1(7742ad1de2e4b0d0206ad11d467ea35da36352df) )
 ROM_END
 
+ROM_START( ddpdfkl2 ) // shmupmame
+	ROM_REGION( 0x400000, "maincpu", ROMREGION_ERASEFF)
+	ROM_LOAD16_WORD_SWAP( "ddpdfk_u4", 0x0000, 0x400000, CRC(9976d699) SHA1(9dfe9d1daf6f638cafce8cdc5230209e2bcb7522) ) // (2008/06/23  MASTER VER 1.5)
+
+	ROM_REGION( 0x8400000, "nand", ROMREGION_ERASEFF)
+	ROM_LOAD( "ddpdfk_u2", 0x000000, 0x8400000, CRC(84a51a4f) SHA1(291a6279c0746d2eb8630e7d6d886043f0cfdd94) ) // (2008/06/23  MASTER VER 1.5)
+
+	ROM_REGION( 0x800000, "ymz770", ROMREGION_ERASEFF)
+	ROM_LOAD16_WORD_SWAP( "u23", 0x000000, 0x400000, CRC(27032cde) SHA1(5b58d0140d72b91db4e763ca4af93060d36ac74d) )
+	ROM_LOAD16_WORD_SWAP( "u24", 0x400000, 0x400000, CRC(a6178c2c) SHA1(7742ad1de2e4b0d0206ad11d467ea35da36352df) )
+ROM_END
+
 ROM_START( ddpdfk10 )
 	ROM_REGION( 0x400000, "maincpu", ROMREGION_ERASEFF)
 	ROM_LOAD16_WORD_SWAP( "ddpdfk10_u4", 0x0000, 0x400000, CRC(a3d650b2) SHA1(46a7551760e18c2cecd372c3f4be16f6600efc2c) ) // (2008/05/16  MASTER VER)
@@ -975,7 +1101,7 @@ ROM_START( dfkbl )
 	ROM_LOAD16_WORD_SWAP( "u24", 0x400000, 0x400000, CRC(31f9eb0a) SHA1(322158779e969bb321241065dd49c1167b91ff6c) )
 ROM_END
 
-#if 0 // not included in MAME, see driver notes
+// shmupmame
 ROM_START( akatana )
 	ROM_REGION( 0x400000, "maincpu", ROMREGION_ERASEFF)
 	ROM_LOAD16_WORD_SWAP( "u4", 0x000000, 0x400000, CRC(613fd380) SHA1(6e28480eef3b483d00b42d811a9d2c7fa1097924) ) // (2010/ 8/13 MASTER VER.)
@@ -1002,7 +1128,6 @@ ROM_START( ddpsdoj )
 	ROM_LOAD16_WORD_SWAP("u24", 0x400000, 0x400000, CRC(f593045b) SHA1(91b92870d0dd2a7817cb0059cc750e2393686f4c) )
 	ROM_IGNORE( 0x000100 ) // Flash extra bytes
 ROM_END
-#endif
 
 u64 cv1k_state::speedup_r()
 {
@@ -1067,6 +1192,19 @@ void cv1k_state::init_ddpdfk()
 	install_speedups(0x02310, 0xc1d1346, true);
 }
 
+void cv1k_state::init_ddpdfkl2()
+{
+	init_ddpdfk();
+	m_dfk_loop2 = true; // shmupmame
+}
+
+void cv1k_state::init_mmporkl2()
+{
+	init_pinkswts();
+	m_mmp_loop2 = true; // shmupmame
+	save_item(NAME(m_mmp_prev_stage));
+}
+
 
 } // anonymous namespace
 
@@ -1113,6 +1251,7 @@ GAME( 2007, futariblj,  futaribl, cv1k,   cv1k, cv1k_state, init_pinkswts, ROT27
 
 // CA016  Muchi Muchi Pork!
 GAME( 2007, mmpork,     0,        cv1k,   cv1ks,cv1k_state, init_pinkswts, ROT270, "Cave (AMI license)",   "Muchi Muchi Pork! (Japan, 2007/ 4/17 MASTER VER.)",                                    MACHINE_IMPERFECT_TIMING )
+GAME( 2007, mmporkl2,   mmpork,   cv1k,   cv1ks,cv1k_state, init_mmporkl2, ROT270, "hack (shmupmame)",     "Muchi Muchi Pork! (Loop2 start, shmupmame)",                                           MACHINE_IMPERFECT_TIMING )
 
 // CA017  Deathsmiles
 GAME( 2007, deathsml,   0,        cv1k,   cv1k, cv1k_state, init_deathsml, ROT0,   "Cave (AMI license)",   "Deathsmiles (Japan, 2007/10/09 MASTER VER)",                                           MACHINE_IMPERFECT_TIMING )
@@ -1122,16 +1261,17 @@ GAME( 2008, dsmbl,      0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT0,
 
 // CA019  Do-Don-Pachi Dai-Fukkatsu
 GAME( 2008, ddpdfk,     0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT270, "Cave (AMI license)",   "DoDonPachi Dai-Fukkatsu Ver 1.5 (Japan, 2008/06/23 MASTER VER 1.5)",                   MACHINE_IMPERFECT_TIMING )
+GAME( 2008, ddpdfkl2,   ddpdfk,   cv1k_d, cv1k, cv1k_state, init_ddpdfkl2, ROT270, "hack (nimitz)",        "DoDonPachi Dai-Fukkatsu Ver 1.5 (omote loop start, shmupmame)",                        MACHINE_IMPERFECT_TIMING )
 GAME( 2008, ddpdfk10,   ddpdfk,   cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT270, "Cave (AMI license)",   "DoDonPachi Dai-Fukkatsu Ver 1.0 (Japan, 2008/05/16 MASTER VER)",                       MACHINE_IMPERFECT_TIMING )
 
 // CA019B Do-Don-Pachi Dai-Fukkatsu Black Label
 GAME( 2010, dfkbl,      0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT270, "Cave",                 "DoDonPachi Dai-Fukkatsu Black Label (Japan, 2010/1/18 BLACK LABEL)",                   MACHINE_IMPERFECT_TIMING )
 
 // CA021  Akai Katana
-//GAME( 2010, akatana,    0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT0,   "Cave",                 "Akai Katana (Japan, 2010/ 8/13 MASTER VER.)",                                          MACHINE_IMPERFECT_TIMING )
+GAME( 2010, akatana,    0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT0,   "Cave",                 "Akai Katana (Japan, 2010/ 8/13 MASTER VER.)",                                          MACHINE_IMPERFECT_TIMING )
 
 // CA??? DoDonPachi SaiDaiOuJou
-//GAME( 2012, ddpsdoj,    0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT270, "Cave",                 "DoDonPachi SaiDaiOuJou (Japan, 2012/ 4/20)",                                           MACHINE_IMPERFECT_TIMING )
+GAME( 2012, ddpsdoj,    0,        cv1k_d, cv1k, cv1k_state, init_ddpdfk,   ROT270, "Cave",                 "DoDonPachi SaiDaiOuJou (Japan, 2012/ 4/20)",                                           MACHINE_IMPERFECT_TIMING )
 
 // CMDL01 Medal Mahjong Moukari Bancho
 GAME( 2007, mmmbanc,    0,        cv1k,   mmmbanc, cv1k_state, init_pinkswts, ROT0,   "Cave (AMI license)",   "Medal Mahjong Moukari Bancho (Japan, 2007/06/05 MASTER VER.)",                         MACHINE_NOT_WORKING )

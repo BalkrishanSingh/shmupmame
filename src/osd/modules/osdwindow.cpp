@@ -36,18 +36,10 @@ osd_window::osd_window(
 	m_monitor(std::move(monitor)),
 	m_renderer(nullptr),
 	m_title(
-			util::string_format(
-				(video_config.numscreens > 1)
-					? "%3$s [%4$s] screen %5$d - %1$s %2$s (%6$s%7$sP%8$d)"
-					: "%3$s [%4$s] - %1$s %2$s (%6$s%7$sP%8$d)",
-				emulator_info::get_appname(),
-				emulator_info::get_bare_build_version(),
-				machine.system().type.fullname(),
-				machine.system().name,
-				index,
-				(sizeof(int) == sizeof(void *)) ? "I" : "",
-				(sizeof(long) == sizeof(void *)) ? "L" : (sizeof(long long) == sizeof(void *)) ? "LL" : "",
-				sizeof(void *) * 8))
+			util::string_format("%s - %s (%s)",
+			"Shmupmame 6.0 (0.289)",
+			machine.system().type.fullname(),
+			machine.system().name))
 {
 }
 

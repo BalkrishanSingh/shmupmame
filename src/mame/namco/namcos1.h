@@ -95,6 +95,7 @@ protected:
 	required_ioport m_io_dipsw;
 	required_device<ls157_device> m_dsw_sel;
 
+	bool m_delag = true;
 	int m_key_id = 0;
 	int m_key_reg = 0;
 	int m_key_rng = 0;

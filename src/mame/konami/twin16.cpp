@@ -88,10 +88,23 @@ public:
 	void miaj(machine_config &config) ATTR_COLD;
 	void twin16(machine_config &config) ATTR_COLD;
 
+	void init_gradius2l2() ATTR_COLD;
+
 protected:
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
 	virtual void video_start() override ATTR_COLD;
+
+	// shmupmame
+	bool m_g2_loop2 = false;
+	uint8_t m_g2_prev_mode = 0;
+	int m_g2_timer = 0;
+	uint8_t m_g2_given = 0;       // players that got the starting speed up + option this game
+	uint8_t m_g2_prev_ship = 0;
+	int m_g2_seq = 0;
+	uint8_t m_g2_force = 0;       // power-up button override: 0 = none, 1 = released, 2 = pressed
+	void gradius2_loop2_check();
+	uint16_t gradius2_input_r(offs_t offset);
 
 	required_device<cpu_device> m_maincpu;
 	optional_device<cpu_device> m_subcpu;
@@ -178,6 +191,9 @@ private:
 
 void twin16_state::virq_callback(int state)
 {
+	if (state && m_g2_loop2)
+		gradius2_loop2_check();
+
 	if (state)
 	{
 		if (BIT(m_cpua_register, 5))
@@ -185,6 +201,67 @@ void twin16_state::virq_callback(int state)
 		if (m_subcpu.found() && BIT(m_cpub_register, 1))
 			m_subcpu->set_input_line(5, HOLD_LINE);
 	}
+}
+
+
+// shmupmame
+void twin16_state::gradius2_loop2_check()
+{
+	address_space &space = m_maincpu->space(AS_PROGRAM);
+	const uint8_t mode = space.read_byte(0x43602);
+	if (m_g2_prev_mode != 2 && mode == 2)
+	{
+		m_g2_timer = 10;
+		m_g2_given = 0;
+		m_g2_seq = 0;
+		m_g2_force = 0;
+	}
+	m_g2_prev_mode = mode;
+	if (m_g2_timer > 0 && --m_g2_timer == 0 && mode == 2 && space.read_byte(0x6041b) == 0 && space.read_byte(0x6041a) == 0)
+	{
+		space.write_byte(0x6041b, 1);
+		if (space.read_byte(0x60078) != 0) // 2 player game
+			space.write_byte(0x6051b, 1);
+	}
+
+	const uint8_t ship = space.read_byte(0x140050) & 0x80;
+	const uint8_t player = space.read_byte(0x60077) & 1;
+	if (mode == 2 && !m_g2_prev_ship && ship && !BIT(m_g2_given, player))
+	{
+		m_g2_given |= 1 << player;
+		m_g2_seq = 1;
+	}
+	m_g2_prev_ship = ship;
+
+	if (m_g2_seq > 0)
+	{
+		if (mode != 2 || !ship)
+		{
+			m_g2_seq = 0;
+			m_g2_force = 0;
+			return;
+		}
+		switch (m_g2_seq)
+		{
+		case 10: m_g2_force = 1; break;                                  // button released
+		case 12: space.write_byte(0x60420, 1); m_g2_force = 2; break;    // cursor on SPEED UP, press
+		case 15: m_g2_force = 1; break;
+		case 18: space.write_byte(0x60420, 5); m_g2_force = 2; break;    // cursor on OPTION, press
+		case 21: m_g2_force = 1; break;
+		case 23: m_g2_force = 0; break;
+		}
+		m_g2_seq = (m_g2_seq >= 23) ? 0 : m_g2_seq + 1;
+	}
+}
+
+uint16_t twin16_state::gradius2_input_r(offs_t offset)
+{
+	uint16_t data = ioport(offset ? "P2" : "P1")->read();
+	if (m_g2_force == 1)
+		data |= 0x0010;
+	else if (m_g2_force == 2)
+		data &= ~0x0010;
+	return data;
 }
 
 
@@ -834,9 +911,26 @@ void twin16_state::machine_reset()
 {
 	m_cpua_register = 0;
 	m_cpub_register = 0;
+	m_g2_prev_mode = 0;
+	m_g2_timer = 0;
+	m_g2_given = 0;
+	m_g2_prev_ship = 0;
+	m_g2_seq = 0;
+	m_g2_force = 0;
 
 	m_upd7759->reset_w(0);
 	m_upd7759->start_w(1);
+}
+
+void twin16_state::init_gradius2l2()
+{
+	m_g2_loop2 = true;
+	save_item(NAME(m_g2_prev_mode));
+	save_item(NAME(m_g2_timer));
+	save_item(NAME(m_g2_given));
+	save_item(NAME(m_g2_prev_ship));
+	save_item(NAME(m_g2_seq));
+	save_item(NAME(m_g2_force));
 }
 
 void twin16_state::machine_start()
@@ -850,6 +944,10 @@ void twin16_state::machine_start()
 	/* register for savestates */
 	save_item(NAME(m_cpua_register));
 	save_item(NAME(m_cpub_register));
+
+	// shmupmame
+	if (m_g2_loop2)
+		m_maincpu->space(AS_PROGRAM).install_read_handler(0x0a0002, 0x0a0005, read16sm_delegate(*this, FUNC(twin16_state::gradius2_input_r)));
 }
 
 void fround_state::machine_start()
@@ -1230,6 +1328,40 @@ ROM_START( gradius2 )
 	ROM_LOAD( "785_f02.7c", 0x00000, 0x20000, CRC(c39f5ca4) SHA1(92ebea11b7d3a72d0f58c456f16a6ff36d6b3062) )
 ROM_END
 
+ROM_START( gradius2l2 )
+	ROM_REGION( 0x40000, "maincpu", 0 ) // 68000 code (CPU A)
+	ROM_LOAD16_BYTE( "785_x05.6n",  0x00000, 0x10000, CRC(8a23a7b8) SHA1(9846272c011715b17f146d5265a09e790d6e37cd) )
+	ROM_LOAD16_BYTE( "785_x04.4n",  0x00001, 0x10000, CRC(88e466ce) SHA1(3a7d098b851bcf6dc8e7ff601d11563406c56666) )
+	ROM_LOAD16_BYTE( "785_x09.6r",  0x20000, 0x10000, CRC(3f3d7d7a) SHA1(8e3acf980179e749ec642b6ff211c4ba57c6c592) )
+	ROM_LOAD16_BYTE( "785_x08.4r",  0x20001, 0x10000, CRC(c39c8efd) SHA1(372dbb254525a7334fe79a42ba9851eafa856847) )
+
+	ROM_REGION( 0x40000, "sub", 0 ) // 68000 code (CPU B)
+	ROM_LOAD16_BYTE( "785_p07.10n", 0x00000, 0x10000, CRC(686d549d) SHA1(9687be801c4fb963bf6b0199e2ae9f5051213f7a) )
+	ROM_LOAD16_BYTE( "785_p06.8n",  0x00001, 0x10000, CRC(70c94bee) SHA1(951e00ca4d3a47a21b4db05bcdc8ead45b42c3f1) )
+	ROM_LOAD16_BYTE( "785_p13.10s", 0x20000, 0x10000, CRC(478fdb0a) SHA1(2e285ad6dcfc67f3e24d231e0e1be19036ce64d2) )
+	ROM_LOAD16_BYTE( "785_p12.8s",  0x20001, 0x10000, CRC(38ea402a) SHA1(90ff2bd71435988cde967704ce3b1401de206683) )
+
+	ROM_REGION( 0x8000, "audiocpu", 0 )    // Z80 code (sound CPU)
+	ROM_LOAD( "785_g03.10a", 0x00000,  0x8000, CRC(67a3b50d) SHA1(3c83f3b0df73d9361ec3cda26a6c4c603a088419) )
+
+	ROM_REGION( 0x4000, "fixed", 0 )  // title screen graphics & characters
+	ROM_LOAD( "785_g14.d8", 0x0000, 0x4000, CRC(9dcdad9d) SHA1(22f457408b453a71b7e91974aee1b1e735ff887f) )
+
+	ROM_REGION16_BE( 0x200000, "gfxrom", 0 )  // gfx data used at runtime
+	ROM_LOAD32_WORD_SWAP( "785f15.p13", 0x000000, 0x80000, CRC(5bd239ac) SHA1(9c96f6069d06a1d80c04650ed56bc5e1508db657) )
+	ROM_LOAD32_WORD_SWAP( "785f17.p16", 0x000002, 0x80000, CRC(4e7a7b82) SHA1(520b5ebd400954042d55cf243842a6d6b6d10210) )
+	ROM_LOAD32_WORD_SWAP( "785f16.p15", 0x100000, 0x80000, CRC(95c6b8a3) SHA1(0a906af72d08993fd83f23d72ffb919801aa17af) )
+	ROM_LOAD32_WORD_SWAP( "785f18.p18", 0x100002, 0x80000, CRC(3f604e9a) SHA1(c5e0b6f6dd506209e8c07cbae89c821828f488ff) )
+
+	ROM_REGION16_BE( 0x20000, "data", ROMREGION_ERASE00 )    // tile data; mapped at 0x80000 on CPUB
+
+	ROM_REGION( 0x20000, "k007232", 0 )  // samples
+	ROM_LOAD( "785_f01.5a", 0x00000, 0x20000, CRC(a0d8d69e) SHA1(2994e5740b7c099d55fb162a363a26ef1995c756) )
+
+	ROM_REGION( 0x20000, "upd", 0 )     // samples
+	ROM_LOAD( "785_f02.7c", 0x00000, 0x20000, CRC(c39f5ca4) SHA1(92ebea11b7d3a72d0f58c456f16a6ff36d6b3062) )
+ROM_END
+
 ROM_START( gradius2a )
 	ROM_REGION( 0x40000, "maincpu", 0 ) // 68000 code (CPU A)
 	ROM_LOAD16_BYTE( "785_p05.6n",  0x00000, 0x10000, CRC(4db0e736) SHA1(45edf094da448d039af18a7b47a592a3de02f17b) )
@@ -1471,6 +1603,7 @@ GAME( 1988, vulcan,    0,        twin16,    vulcan,    twin16_state,    empty_in
 GAME( 1988, vulcana,   vulcan,   twin16,    vulcan,    twin16_state,    empty_init, ROT0,   "Konami", "Vulcan Venture (old)",                         MACHINE_SUPPORTS_SAVE )
 GAME( 1988, vulcanb,   vulcan,   twin16,    vulcan,    twin16_state,    empty_init, ROT0,   "Konami", "Vulcan Venture (older)",                       MACHINE_SUPPORTS_SAVE )
 GAME( 1988, gradius2,  vulcan,   twin16,    gradius2,  twin16_state,    empty_init, ROT0,   "Konami", "Gradius II: GOFER no Yabou (Japan, new)",      MACHINE_SUPPORTS_SAVE )
+GAME( 1988, gradius2l2, gradius2, twin16,    gradius2,  twin16_state,    init_gradius2l2, ROT0, "hack (shmupmame)", "Gradius II: GOFER no Yabou (Japan, new) (Loop2 start, shmupmame)", MACHINE_SUPPORTS_SAVE )
 GAME( 1988, gradius2a, vulcan,   twin16,    vulcan,    twin16_state,    empty_init, ROT0,   "Konami", "Gradius II: GOFER no Yabou (Japan, old)",      MACHINE_SUPPORTS_SAVE )
 GAME( 1988, gradius2b, vulcan,   twin16,    vulcan,    twin16_state,    empty_init, ROT0,   "Konami", "Gradius II: GOFER no Yabou (Japan, older)",    MACHINE_SUPPORTS_SAVE )
 

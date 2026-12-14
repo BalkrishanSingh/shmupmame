@@ -1074,6 +1074,20 @@ void psikyo_state::machine_start()
 	assert(!(m_spritelut.length() & (m_spritelut.length() - 1)));
 
 	save_item(NAME(m_tilemap_bank));
+
+	if (m_loop2) // shmupmame
+	{
+		m_maincpu->space(AS_PROGRAM).install_write_tap(m_loop2->addr & ~3, m_loop2->addr | 3, "loop2_w",
+				[this] (offs_t offset, u32 &data, u32 mem_mask)
+				{
+					const loop2_config &cfg = *m_loop2;
+					if (mem_mask != cfg.mask || (data & mem_mask) != 0 || m_maincpu->pc() != cfg.pc)
+						return;
+					const u32 sp = m_maincpu->state_int(M68K_SP);
+					if (m_maincpu->space(AS_PROGRAM).read_dword_unaligned(sp + cfg.ret_offset) == cfg.ret)
+						data |= (cfg.stage * (cfg.mask & -cfg.mask)) & cfg.mask;
+				});
+	}
 }
 
 void s1945_state::machine_start()
@@ -1452,6 +1466,37 @@ ROM_START( gunbird )
 	ROM_LOAD( "3020.u19", 0x0000, 0x0001, NO_DUMP ) /* TIBPAL16L8-15CN */
 ROM_END
 
+ROM_START( gunbirdl2 ) // shmupmame
+	ROM_REGION( 0x100000, "maincpu", 0 )        /* Main CPU Code */
+	ROM_LOAD32_WORD_SWAP( "4.u46", 0x000000, 0x040000, CRC(b78ec99d) SHA1(399b79931652d9df1632cd4d7ec3d214e473a5c3) ) // 1&0
+	ROM_LOAD32_WORD_SWAP( "5.u39", 0x000002, 0x040000, CRC(925f095d) SHA1(301a536119a0320a756e9c6e51fb10e36b90ef16) ) // 3&2
+
+	ROM_REGION( 0x020000, "audiocpu", 0 )       /* Sound CPU Code */
+	ROM_LOAD( "3.u71",     0x00000, 0x20000, CRC(2168e4ba) SHA1(ca7ad6acb5f806ce2528e7b52c19e8cceecb8543) )
+
+	ROM_REGION( 0x700000, "sprites", 0 )   /* Sprites */
+	ROM_LOAD16_WORD_SWAP( "u14.bin",  0x000000, 0x200000, CRC(7d7e8a00) SHA1(9f35f5b54ae928e9bf2aa6ad4604f669857955ec) )
+	ROM_LOAD16_WORD_SWAP( "u24.bin",  0x200000, 0x200000, CRC(5e3ffc9d) SHA1(c284eb9ef56c8e6261fe11f91a10c5c5a56c9803) )
+	ROM_LOAD16_WORD_SWAP( "u15.bin",  0x400000, 0x200000, CRC(a827bfb5) SHA1(6e02436e12085016cf1982c9ae07b6c6dec82f1b) )
+	ROM_LOAD16_WORD_SWAP( "u25.bin",  0x600000, 0x100000, CRC(ef652e0c) SHA1(6dd994a15ced31d1bbd1a3b0e9d8d86eca33e217) )
+
+	ROM_REGION( 0x200000, "tiles", 0 )   /* Layers 0 + 1 */
+	ROM_LOAD16_WORD_SWAP( "u33.bin",  0x000000, 0x200000, CRC(54494e6b) SHA1(f5d090d2d34d908b56b53a246def194929eba990) )
+
+	ROM_REGION( 0x100000, "ymsnd:adpcma", 0 )  /* ADPCM Samples */
+	ROM_LOAD( "u56.bin",  0x000000, 0x100000, CRC(9e07104d) SHA1(3bc54cb755bb3194197706965b532d62b48c4d12) )
+
+	ROM_REGION( 0x080000, "ymsnd:adpcmb", 0 )   /* DELTA-T Samples */
+	ROM_LOAD( "u64.bin",  0x000000, 0x080000, CRC(e187ed4f) SHA1(05060723d89b1d05714447a14b5f5888ff3c2306) )
+
+	ROM_REGION16_LE( 0x040000, "spritelut", 0 )  /* Sprites LUT */
+	ROM_LOAD( "u3.bin",  0x000000, 0x040000, CRC(0905aeb2) SHA1(8cca09f7dfe3f804e77515f7b1b1bdbeb7bb3d80) )
+
+	ROM_REGION( 0x0002, "pals", 0 )
+	ROM_LOAD( "3021.u69", 0x0000, 0x0001, NO_DUMP ) /* TIBPAL16L8-15CN */
+	ROM_LOAD( "3020.u19", 0x0000, 0x0001, NO_DUMP ) /* TIBPAL16L8-15CN */
+ROM_END
+
 ROM_START( gunbirdk )
 	ROM_REGION( 0x100000, "maincpu", 0 )        /* Main CPU Code */
 	ROM_LOAD32_WORD_SWAP( "1k.u46", 0x000000, 0x080000, CRC(745cee52) SHA1(6c5bb92c92c55f882484417bc1aa580684019610) ) // 1&0
@@ -1773,6 +1818,33 @@ ROM_START( s1945 )
 	ROM_LOAD( "u1.bin",  0x000000, 0x040000, CRC(dee22654) SHA1(5df05b0029ff7b1f7f04b41da7823d2aa8034bd2) )
 ROM_END
 
+ROM_START( s1945l2 ) // shmupmame
+	ROM_REGION( 0x100000, "maincpu", 0 )        /* Main CPU Code */
+	ROM_LOAD32_WORD_SWAP( "2s.u40", 0x000000, 0x040000, CRC(9b10062a) SHA1(cf963bba157422b659d8d64b4493eb7d69cd07b7) ) // 1&0
+	ROM_LOAD32_WORD_SWAP( "3s.u41", 0x000002, 0x040000, CRC(f87e871a) SHA1(567167c7fcfb622f78e211d74b04060c3d29d6b7) ) // 3&2
+
+	ROM_REGION( 0x020000, "audiocpu", 0 )       /* Sound CPU Code */
+	ROM_LOAD( "3-u63.bin", 0x00000, 0x20000, CRC(42d40ae1) SHA1(530a5a3f78ac489b84a631ea6ce21010a4f4d31b) )
+
+	ROM_REGION( 0x001000, "mcu", 0 )       /* MCU? */
+	ROM_LOAD( "4-u59.bin", 0x00000, 0x01000, NO_DUMP )
+
+	ROM_REGION( 0x800000, "sprites", 0 )   /* Sprites */
+	ROM_LOAD16_WORD_SWAP( "u20.bin",  0x000000, 0x200000, CRC(28a27fee) SHA1(913f3bc4d0c6fb6b776a020c8099bf96f16fd06f) )
+	ROM_LOAD16_WORD_SWAP( "u22.bin",  0x200000, 0x200000, CRC(ca152a32) SHA1(63efee83cb5982c77ca473288b3d1a96b89e6388) )
+	ROM_LOAD16_WORD_SWAP( "u21.bin",  0x400000, 0x200000, CRC(c5d60ea9) SHA1(e5ce90788211c856172e5323b01b2c7ab3d3fe50) )
+	ROM_LOAD16_WORD_SWAP( "u23.bin",  0x600000, 0x200000, CRC(48710332) SHA1(db38b732a09b31ce55a96ec62987baae9b7a00c1) )
+
+	ROM_REGION( 0x200000, "tiles", 0 )   /* Layer 0 + 1 */
+	ROM_LOAD16_WORD_SWAP( "u34.bin",  0x000000, 0x200000, CRC(aaf83e23) SHA1(1c75d09ff42c0c215f8c66c699ca75688c95a05e) )
+
+	ROM_REGION( 0x400000, "ymf", 0 )    /* Samples */
+	ROM_LOAD( "u61.bin",  0x000000, 0x200000, CRC(a839cf47) SHA1(e179eb505c80d5bb3ccd9e228f2cf428c62b72ee) )    // 8 bit signed pcm (16KHz)
+
+	ROM_REGION16_LE( 0x040000, "spritelut", 0 )  /* */
+	ROM_LOAD( "u1.bin",  0x000000, 0x040000, CRC(dee22654) SHA1(5df05b0029ff7b1f7f04b41da7823d2aa8034bd2) )
+ROM_END
+
 ROM_START( s1945a )
 	ROM_REGION( 0x100000, "maincpu", 0 )        /* Main CPU Code */
 	ROM_LOAD32_WORD_SWAP( "4-u40.bin", 0x000000, 0x040000, CRC(29ffc217) SHA1(12dc3cb32253c3908f4c440c627a0e1b32ee7cac) ) // 1&0
@@ -2048,6 +2120,27 @@ void s1945_state::init_s1945()
 	m_audiobank->configure_entries(0, 4, memregion("audiocpu")->base() + 0x200, 0x8000);
 }
 
+// shmupmame: loop 2 start sets
+// s1945: the new-game setup at 0x6424 clears the level at 0xfe2220 (real game returns to
+//        0x5e7a, attract demo to 0x2f70). Levels 0-7 are loop 1, 8-15 loop 2.
+// gunbird: the stage start at 0x136c increments the stage at 0xfe026c, from -1 at a new
+//        game (real game returns to 0x11d4, attract demo to 0xacea). Stages 0-6 are loop 1,
+//        7-13 loop 2.
+static const psikyo_state::loop2_config s1945_loop2   = { 0xfe2220, 0xffff0000, 0x643a, 24, 0x5e7a, 8 };
+static const psikyo_state::loop2_config gunbird_loop2 = { 0xfe026c, 0xffff0000, 0x1382,  4, 0x11d4, 7 };
+
+void s1945_state::init_s1945l2()
+{
+	init_s1945();
+	m_loop2 = &s1945_loop2;
+}
+
+void psikyo_state::init_gunbirdl2()
+{
+	init_gunbird();
+	m_loop2 = &gunbird_loop2;
+}
+
 void s1945_state::init_s1945a()
 {
 	m_s1945_mcu_table = s1945a_table;
@@ -2104,6 +2197,7 @@ GAME( 1993, sngkace,   samuraia, sngkace,  sngkace,   psikyo_state,         init
 GAME( 1993, sngkacea,  samuraia, sngkace,  sngkace,   psikyo_state,         init_sngkace,  ROT270, "Psikyo (Banpresto license)",  "Sengoku Ace (Japan, set 2)",                 MACHINE_SUPPORTS_SAVE )
 
 GAME( 1994, gunbird,   0,        gunbird,  gunbird,   psikyo_state,         init_gunbird,  ROT270, "Psikyo",  "Gunbird (World)",                                                MACHINE_SUPPORTS_SAVE )
+GAME( 1994, gunbirdl2, gunbird,  gunbird,  gunbird,   psikyo_state,         init_gunbirdl2, ROT270, "hack (shmupmame)", "Gunbird (World) (Loop2 start, shmupmame)",              MACHINE_SUPPORTS_SAVE )
 GAME( 1994, gunbirdk,  gunbird,  gunbird,  gunbirdj,  psikyo_state,         init_gunbird,  ROT270, "Psikyo",  "Gunbird (Korea)",                                                MACHINE_SUPPORTS_SAVE )
 GAME( 1994, gunbirdj,  gunbird,  gunbird,  gunbirdj,  psikyo_state,         init_gunbird,  ROT270, "Psikyo",  "Gunbird (Japan)",                                                MACHINE_SUPPORTS_SAVE )
 
@@ -2111,6 +2205,7 @@ GAME( 1994, btlkroad,  0,        gunbird,  btlkroad,  psikyo_state,         init
 GAME( 1994, btlkroadk, btlkroad, gunbird,  btlkroadk, psikyo_state,         init_gunbird,  ROT0,   "Psikyo",  "Battle K-Road (Korea)",                                          MACHINE_SUPPORTS_SAVE ) // game code is still multi-region, but sound rom appears to be Korea specific at least
 
 GAME( 1995, s1945,     0,        s1945,    s1945,     s1945_state,          init_s1945,    ROT270, "Psikyo",  "Strikers 1945 (World)",                                          MACHINE_SUPPORTS_SAVE )
+GAME( 1995, s1945l2,   s1945,    s1945,    s1945,     s1945_state,          init_s1945l2,  ROT270, "hack (shmupmame)", "Strikers 1945 (World) (Loop2 start, shmupmame)",        MACHINE_SUPPORTS_SAVE )
 GAME( 1995, s1945a,    s1945,    s1945,    s1945a,    s1945_state,          init_s1945a,   ROT270, "Psikyo",  "Strikers 1945 (Japan / World)",                                  MACHINE_SUPPORTS_SAVE ) // Region dip - 0x0f=Japan, anything else=World
 GAME( 1995, s1945j,    s1945,    s1945,    s1945j,    s1945_state,          init_s1945j,   ROT270, "Psikyo",  "Strikers 1945 (Japan)",                                          MACHINE_SUPPORTS_SAVE )
 GAME( 1995, s1945n,    s1945,    s1945n,   s1945n,    psikyo_state,         init_gunbird,  ROT270, "Psikyo",  "Strikers 1945 (World, unprotected)",                             MACHINE_SUPPORTS_SAVE )

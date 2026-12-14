@@ -1,0 +1,10 @@
+{
+    "plugin": {
+        "name": "loadmessageblocker",
+        "description": "Load message blocker plugin",
+        "version": "0.0.1",
+        "author": "ArcadeLua",
+        "type": "plugin",
+        "start": "false"
+    }
+}

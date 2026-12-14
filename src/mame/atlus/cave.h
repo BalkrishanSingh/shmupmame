@@ -40,6 +40,7 @@ public:
 		, m_tilemap(*this, "tilemap.%u", 0U)
 		, m_led_outputs(*this, "led%u", 0U)
 		, m_spriteram(*this, "spriteram.%u", 0)
+		, m_mainram(*this, "mainram")
 		, m_io_in0(*this, "IN0")
 		, m_io_bet(*this, "BET")
 		, m_spriteregion(*this, "sprites%u", 0)
@@ -51,7 +52,9 @@ public:
 	int paccarn_bet8_r();
 
 	void init_ddonpach() ATTR_COLD;
+	void init_ddonpachl2() ATTR_COLD;
 	void init_donpachi() ATTR_COLD;
+	void init_donpachil2() ATTR_COLD;
 	void init_esprade() ATTR_COLD;
 	void init_feversos() ATTR_COLD;
 	void init_guwange() ATTR_COLD;
@@ -97,6 +100,7 @@ protected:
 
 	// memory pointers
 	optional_shared_ptr_array<u16, 4> m_spriteram;
+	optional_shared_ptr<u16> m_mainram;
 
 	optional_ioport m_io_in0;
 	optional_ioport m_io_bet;
@@ -105,6 +109,29 @@ protected:
 	optional_memory_region_array<4> m_spriteregion;
 	optional_memory_region_array<4> m_tileregion;
 	optional_memory_region_array<2> m_okiregion;
+
+	int m_dp_last_lives = 0;
+	int m_dp_last_lives_p2 = 0;
+	bool m_dp_loop2 = false;
+	bool m_dp_loop2_set = false;
+	bool m_dp_shot_set = false;
+	bool m_ddp_loop2 = false;
+	bool m_ddp_loop2_set = false;
+	u16 m_ddp_prev_lives[2] = { 0, 0 }; // shmupmame
+	int m_ddp_power_timer = 0;
+	int m_ddp_loop_wait = 0;
+	int m_hack_counter = 0;
+	int m_hack_counter2 = 0;
+
+	bool m_dp2_loop2 = false;
+
+	//delag hack
+	bool m_delag_donpachi = false;
+	bool m_delag_ddonpach = false;
+	bool m_delag_dfeveron = false;
+	bool m_delag_agallet = false;
+	bool m_delag_mazinger = false;
+	int m_delag_frame_count = 0;
 
 	s32       m_layers_offs_x = 0;
 	s32       m_layers_offs_y = 0;

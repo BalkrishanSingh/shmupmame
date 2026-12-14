@@ -84,6 +84,7 @@
 */
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 
 
 #include "deco102.h"
@@ -169,6 +170,7 @@ private:
 
 void boogwing_state::video_start()
 {
+	shmup_bypass::set_available(true); // shmupmame
 	m_priority = 0;
 	m_sprgen[0]->alloc_sprite_bitmap();
 	m_sprgen[1]->alloc_sprite_bitmap();
@@ -425,8 +427,9 @@ u32 boogwing_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 	m_sprgen[1]->set_flip_screen(!BIT(flip, 7));
 
 	// Draw sprite planes to bitmaps for later mixing
-	m_sprgen[1]->draw_sprites(bitmap, cliprect, m_spriteram[1]->buffer(), 0x400);
-	m_sprgen[0]->draw_sprites(bitmap, cliprect, m_spriteram[0]->buffer(), 0x400);
+	// shmupmame
+	m_sprgen[1]->draw_sprites(bitmap, cliprect, shmup_bypass::on() ? m_spriteram[1]->live() : m_spriteram[1]->buffer(), 0x400);
+	m_sprgen[0]->draw_sprites(bitmap, cliprect, shmup_bypass::on() ? m_spriteram[0]->live() : m_spriteram[0]->buffer(), 0x400);
 
 	m_tilegen[0]->update(m_rowscroll[0], m_rowscroll[1]);
 	m_tilegen[1]->update(m_rowscroll[2], m_rowscroll[3]);

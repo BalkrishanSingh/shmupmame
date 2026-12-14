@@ -7,6 +7,7 @@
 
 #include "cpu/sh/sh7604.h"
 #include "machine/eepromser.h"
+#include "machine/timer.h" // shmupmame
 
 #include "emupal.h"
 #include "screen.h"
@@ -45,6 +46,20 @@ public:
 	void init_ps3();
 	void init_ps5();
 	void init_s1945iiibl();
+	void init_s1945iil2(); // shmupmame
+	void init_s1945iiil2(); // shmupmame
+	void init_dragnblzl2(); // shmupmame
+	void init_gunbird2l2(); // shmupmame
+
+	// shmupmame
+	struct loop2_config
+	{
+		u32 stage;     // stage index; the loop counter is the byte after it
+		u8 loop2_stage; // first stage index of loop 2 (= stages per loop)
+		u32 lives[2];  // P1 / P2 lives
+		u32 power[2];  // P1 / P2 shot power
+		u8 max_power;
+	};
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
@@ -90,6 +105,17 @@ private:
 	std::unique_ptr<u8[]>       m_alphatable;
 	std::unique_ptr<struct sprite_t []> m_spritelist;
 	const struct sprite_t *m_sprite_end;
+	std::unique_ptr<u32 []> m_spritebuf; // shmupmame
+	static constexpr int PSH_DELAG_IRQ_LEAD = 64; // shmupmame
+	bool m_list_in_progress = false; // shmupmame
+	void snapshot_sprites(); // shmupmame
+	TIMER_DEVICE_CALLBACK_MEMBER(delag_irq_scanline); // shmupmame
+
+	// shmupmame
+	const loop2_config *m_loop2 = nullptr;
+	u8 m_loop2_prev_lives[2] = { 0, 0 };
+	void loop2_check();
+	void loop2_init(const loop2_config &cfg);
 
 	struct tilemap_info
 	{

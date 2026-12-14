@@ -181,10 +181,22 @@ public:
 	void nemesis(machine_config &config) ATTR_COLD;
 	void rf2_gx400(machine_config &config) ATTR_COLD;
 
+	void init_gradiusl2() ATTR_COLD;
+
 protected:
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;
 	virtual void video_start() override ATTR_COLD;
+
+	// shmupmame
+	bool m_g1_loop2 = false;
+	uint8_t m_g1_prev_mode = 0;
+	int m_g1_timer = 0;
+	uint8_t m_g1_given = 0;       // players that got the starting speed up + option this game
+	uint8_t m_g1_prev_ship = 0;
+	int m_g1_load_timer = 0;
+	void gradius_loop2_check();
+	void gradius_loop2_loadout();
 
 	/* devices */
 	required_device_array<filter_rc_device, 4> m_filter;

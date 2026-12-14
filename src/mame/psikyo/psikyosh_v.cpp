@@ -118,6 +118,7 @@ TODO:
 
 #include "emu.h"
 #include "psikyosh.h"
+#include "runahead.h" // shmupmame
 
 #include "input.h" // for video debug keys
 
@@ -198,6 +199,19 @@ static inline void pixop_transparent_alphatable(u8 source, u32 *dest, pen_t cons
 void psikyosh_state::spriteram_w(offs_t offset, u32 data, u32 mem_mask)
 {
 	COMBINE_DATA(&m_spriteram[offset]);
+
+	// shmupmame
+	if (shmup_bypass::on() && offset >= 0x3800 / 4 && offset < 0x4000 / 4)
+	{
+		const bool term = ((mem_mask & 0xffff0000) && BIT(data, 30)) || ((mem_mask & 0x0000ffff) && BIT(data, 14));
+		if (term)
+		{
+			snapshot_sprites();
+			m_list_in_progress = false;
+		}
+		else
+			m_list_in_progress = true;
+	}
 	for (int i = 0; i < 2; i++)
 	{
 		m_tilemap[(offset >> 9) & 0x1f].tmap[i]->mark_tile_dirty(offset & 0x1ff);
@@ -818,7 +832,8 @@ void psikyosh_state::get_sprites()
 
 	**- End Sprite Format -*/
 
-	auto const list = util::big_endian_cast<u16 const>(m_spriteram.target() + 0x3800 / 4);
+	u32 const *const spriteram = m_spritebuf.get(); // shmupmame
+	auto const list = util::big_endian_cast<u16 const>(spriteram + 0x3800 / 4);
 	u16 const listlen = 0x800 / 2;
 
 	struct sprite_t *sprite_ptr = m_spritelist.get();
@@ -828,26 +843,26 @@ void psikyosh_state::get_sprites()
 		u16 const listdat = list[listcntr];
 		u16 const sprnum = (listdat & 0x03ff) << 2;
 
-		s32 const ypos = (m_spriteram[sprnum + 0] & 0x03ff0000) >> 16;
-		s32 const xpos = (m_spriteram[sprnum + 0] & 0x000003ff) >> 00;
+		s32 const ypos = (spriteram[sprnum + 0] & 0x03ff0000) >> 16;
+		s32 const xpos = (spriteram[sprnum + 0] & 0x000003ff) >> 00;
 
 		sprite_ptr->ypos    = util::sext(ypos, 10);
 		sprite_ptr->xpos    = util::sext(xpos, 10);
-		sprite_ptr->high    = ((m_spriteram[sprnum + 1] & 0x0f000000) >> 24) + 1;
-		sprite_ptr->wide    = ((m_spriteram[sprnum + 1] & 0x00000f00) >> 8) + 1;
+		sprite_ptr->high    = ((spriteram[sprnum + 1] & 0x0f000000) >> 24) + 1;
+		sprite_ptr->wide    = ((spriteram[sprnum + 1] & 0x00000f00) >> 8) + 1;
 
-		sprite_ptr->flpy    = BIT(m_spriteram[sprnum + 1], 31);
-		sprite_ptr->spr_pri = (m_spriteram[sprnum + 1] & 0x30000000) >> 28;
-		sprite_ptr->flpx    = BIT(m_spriteram[sprnum + 1], 15);
-		sprite_ptr->bg_pri  = (m_spriteram[sprnum + 1] & 0x00003000) >> 12;
+		sprite_ptr->flpy    = BIT(spriteram[sprnum + 1], 31);
+		sprite_ptr->spr_pri = (spriteram[sprnum + 1] & 0x30000000) >> 28;
+		sprite_ptr->flpx    = BIT(spriteram[sprnum + 1], 15);
+		sprite_ptr->bg_pri  = (spriteram[sprnum + 1] & 0x00003000) >> 12;
 
-		sprite_ptr->zoomy   = (m_spriteram[sprnum + 1] & 0x00ff0000) >> 16;
-		sprite_ptr->zoomx   = (m_spriteram[sprnum + 1] & 0x000000ff) >> 00;
+		sprite_ptr->zoomy   = (spriteram[sprnum + 1] & 0x00ff0000) >> 16;
+		sprite_ptr->zoomx   = (spriteram[sprnum + 1] & 0x000000ff) >> 00;
 
-		sprite_ptr->tnum    = (m_spriteram[sprnum + 2] & 0x0007ffff) >> 00;
-		sprite_ptr->alpha   = (m_spriteram[sprnum + 2] & 0x00700000) >> 20;
-		sprite_ptr->dpth    = BIT(m_spriteram[sprnum + 2], 23);
-		sprite_ptr->colr    = (m_spriteram[sprnum + 2] & 0xff000000) >> 24;
+		sprite_ptr->tnum    = (spriteram[sprnum + 2] & 0x0007ffff) >> 00;
+		sprite_ptr->alpha   = (spriteram[sprnum + 2] & 0x00700000) >> 20;
+		sprite_ptr->dpth    = BIT(spriteram[sprnum + 2], 23);
+		sprite_ptr->colr    = (spriteram[sprnum + 2] & 0xff000000) >> 24;
 
 		sprite_ptr++;
 		listcntr++;
@@ -988,6 +1003,13 @@ void psikyosh_state::video_start()
 {
 	m_spritelist = std::make_unique<struct sprite_t []>(0x800/2);
 	m_sprite_end = m_spritelist.get();
+	// shmupmame
+	m_spritebuf = std::make_unique<u32 []>(0x4000/4);
+	std::fill_n(m_spritebuf.get(), 0x4000/4, 0);
+	save_pointer(NAME(m_spritebuf), 0x4000/4);
+	save_item(NAME(m_list_in_progress)); // shmupmame
+	shmup_bypass::set_available(true); // shmupmame
+	machine().save().register_postload(save_prepost_delegate(FUNC(psikyosh_state::get_sprites), this));
 
 	for (int i = 0; i < 32; i++)
 	{
@@ -1039,6 +1061,9 @@ void psikyosh_state::video_start()
 
 u32 psikyosh_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)/* Note the z-buffer on each sprite to get correct priority */
 {
+	if (shmup_bypass::on() && !m_list_in_progress) // shmupmame
+		snapshot_sprites();
+
 	// show only the priority associated with a given keypress(s) and/or hide sprites/tilemaps
 	bool pri_debug = false;
 	bool sprites = true;
@@ -1088,10 +1113,20 @@ popmessage   ("%08x %08x %08x %08x\n%08x %08x %08x %08x",
 	return 0;
 }
 
+// shmupmame
+void psikyosh_state::snapshot_sprites()
+{
+	std::copy_n(&m_spriteram[0], 0x4000/4, m_spritebuf.get());
+	get_sprites();
+}
+
 void psikyosh_state::screen_vblank(int state)
 {
 	if (state)
 	{
-		get_sprites();
+		if (!shmup_bypass::on()) // shmupmame
+			snapshot_sprites();
+		if (m_loop2) // shmupmame
+			loop2_check();
 	}
 }

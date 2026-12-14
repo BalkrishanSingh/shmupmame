@@ -465,10 +465,56 @@ TIMER_DEVICE_CALLBACK_MEMBER(pgm_state::interrupt)
 		if (!m_irq4_disabled) m_maincpu->set_input_line(4, HOLD_LINE);
 }
 
+// shmupmame
+void pgm_arm_type1_state::init_dojblkl2()
+{
+	init_ddp3();
+
+	m_doj_loop2 = true;
+	m_hack_last_lives = 0;
+	m_hack_last_lives_p2 = 0;
+	m_hack_counter = 0;
+	m_hack_counter2 = 0;
+}
+
+void pgm_arm_type1_state::init_ketl2ura()
+{
+	init_ket();
+
+	m_ket_ura_loop2 = true;
+	m_hack_loop2_set = false;
+	m_hack_shot_set = false;
+	m_hack_last_lives = 0;
+	m_hack_last_lives_p2 = 0;
+	m_hack_counter = 0;
+	m_hack_counter2 = 0;
+}
+
+void pgm_arm_type1_state::init_ketl2omote()
+{
+	init_ket();
+
+	m_ket_omote_loop2 = true;
+	m_hack_loop2_set = false;
+	m_hack_shot_set = false;
+	m_hack_last_lives = 0;
+	m_hack_last_lives_p2 = 0;
+	m_hack_counter = 0;
+	m_hack_counter2 = 0;
+}
+
 void pgm_state::machine_reset()
 {
 	m_z80_sync[0] = m_z80_sync[1] = false;
 	m_soundcpu->set_input_line(INPUT_LINE_HALT, ASSERT_LINE);
+
+	// shmupmame
+	m_hack_loop2_set = false;
+	m_hack_shot_set = false;
+	m_hack_last_lives = 0;
+	m_hack_last_lives_p2 = 0;
+	m_hack_counter = 0;
+	m_hack_counter2 = 0;
 }
 
 u16 pgm_state::sprites_r(offs_t offset)
@@ -491,6 +537,100 @@ void pgm_state::screen_vblank(int state)
 
 		// vblank start interrupt
 		m_maincpu->set_input_line(M68K_IRQ_6, HOLD_LINE);
+
+		if (m_doj_loop2)
+        {
+			if (m_hack_counter2 < 60)
+			{
+				m_hack_counter2++;
+				return;
+			}
+
+            address_space &space = m_maincpu->space(AS_PROGRAM);
+            uint16_t lives = space.read_word(0x8130BE);
+			uint16_t livesp2 = space.read_word(0x8130C0);
+
+            if ( (lives == 0x0002 && m_hack_last_lives == 0xFFFF)  ||  (livesp2 == 0x0002 && m_hack_last_lives_p2 == 0xFFFF) )
+            {
+                space.write_word(0x813098, 0x0001);
+                m_hack_loop2_set = true;
+                m_hack_counter = 0;
+            }
+
+            if (m_hack_loop2_set && m_hack_counter < 3) m_hack_counter++;
+
+            if (m_hack_counter >= 3 && !m_hack_shot_set)
+            {
+                space.write_word(0x810406, 0x0008);
+                space.write_word(0x810408, 0x0008);
+                space.write_word(0x810468, 0x0008);
+                space.write_word(0x81046a, 0x0008);
+                m_hack_shot_set = true;
+            }
+
+            m_hack_last_lives = (int)lives;
+			m_hack_last_lives_p2 = (int)livesp2;
+		}
+
+		if (m_ket_ura_loop2)
+		{
+			if (m_hack_counter2 < 60)
+			{
+				m_hack_counter2++;
+				return;
+			}
+
+			address_space &space = m_maincpu->space(AS_PROGRAM);
+			uint16_t lives = space.read_word(0x80FEC6);  //Actually bombs for ketsui, same idea
+			uint16_t livesp2 = space.read_word(0x80FF36);
+			if ( (lives == 0x0003 && m_hack_last_lives == 0x0000)  ||  (livesp2 == 0x0003 && m_hack_last_lives_p2 == 0x0000) )
+			{
+				space.write_word(0x812446, 0x0001);
+				space.write_word(0x81244e, 0x0001);
+				m_hack_loop2_set = true;
+				m_hack_counter = 0;
+			}
+
+			if (m_hack_loop2_set && m_hack_counter < 2) m_hack_counter++;
+			if (m_hack_counter >= 2 && !m_hack_shot_set)
+			{
+				space.write_word(0x80fec2, 0x0008);
+				space.write_word(0x80ff32, 0x0008);
+				m_hack_shot_set = true;
+			}
+			m_hack_last_lives = (int)lives;
+			m_hack_last_lives_p2 = (int)livesp2;
+		}
+
+		if (m_ket_omote_loop2)
+		{
+			if (m_hack_counter2 < 60)
+			{
+				m_hack_counter2++;
+				return;
+			}
+
+			address_space &space = m_maincpu->space(AS_PROGRAM);
+			uint16_t lives = space.read_word(0x80FEC6);  //Actually bombs for ketsui, same idea
+			uint16_t livesp2 = space.read_word(0x80FF36);
+			if ( (lives == 0x0003 && m_hack_last_lives == 0x0000)  ||  (livesp2 == 0x0003 && m_hack_last_lives_p2 == 0x0000) )
+			{
+				space.write_word(0x812446, 0x0001);
+				m_hack_loop2_set = true;
+				m_hack_counter = 0;
+			}
+
+			if (m_hack_loop2_set && m_hack_counter < 2) m_hack_counter++;
+			if (m_hack_counter >= 2 && !m_hack_shot_set)
+			{
+				space.write_word(0x80fec2, 0x0008);
+				space.write_word(0x80ff32, 0x0008);
+				m_hack_shot_set = true;
+			}
+			m_hack_last_lives = (int)lives;
+			m_hack_last_lives_p2 = (int)livesp2;
+		}
+
 	}
 }
 
@@ -4821,6 +4961,60 @@ ROM_START( ket )
 	ROM_LOAD( "ket_defaults.nv",  0x0000000, 0x020000, CRC(3ca892d8) SHA1(67430df5217e453ae8140c5653deeadfad8fa684) )
 ROM_END
 
+ROM_START( ketl2ura ) // shmupmame
+	ROM_REGION( 0x600000, "maincpu", 0 ) /* 68000 Code */
+	/* doesn't use a separate BIOS ROM */
+	ROM_LOAD16_WORD_SWAP( "ketsui_v100.u38", 0x000000, 0x200000, CRC(dfe62f3b) SHA1(baa58d1ce47a707f84f65779ac0689894793e9d9) )
+
+	ROM_REGION( 0x4000, "prot", 0 ) /* ARM protection ASIC - internal ROM */
+	ROM_LOAD( "ket_igs027a.bin", 0x000000, 0x04000, NO_DUMP )
+
+	ROM_REGION( 0xa00000, "igs023", 0 ) /* 8x8 Text Tiles + 32x32 BG Tiles */
+	ROM_LOAD( "pgm_t01s.rom", 0x000000, 0x200000, CRC(1a7123a0) SHA1(cc567f577bfbf45427b54d6695b11b74f2578af3) ) // same as standard PGM text BIOS - surface scratched to remove details
+	ROM_LOAD( "cave_t04701w064.u19",   0x180000, 0x800000, CRC(2665b041) SHA1(fb1107778b66f2af0de77ac82e1ee2902f53a959) ) //text-1
+
+	ROM_REGION16_LE( 0x1000000, "igs023:sprcol", 0 ) /* Sprite Colour Data */
+	ROM_LOAD( "cave_a04701w064.u7",    0x0000000, 0x0800000, CRC(5ef1b94b) SHA1(f10dfa46e0a4d297c3a856aea5b49d648f98935c) ) //image-1
+	ROM_LOAD( "cave_a04702w064.u8",    0x0800000, 0x0800000, CRC(26d6da7f) SHA1(f20e07a7994f41b5ed917f8b0119dc5542f3541c) ) //image-2
+
+	ROM_REGION16_LE( 0x0800000, "igs023:sprmask", 0 ) /* Sprite Masks + Colour Indexes */
+	ROM_LOAD( "cave_b04701w064.u1",    0x0000000, 0x0800000, CRC(1bec008d) SHA1(07d117dc2eebb35727fb18a7c563acbaf25a8d36) ) //bitmap-1
+
+	ROM_REGION( 0x800000, "ics", ROMREGION_ERASE00 ) /* Samples - (8 bit mono 11025Hz) - */
+	/* there is a position for the PGM audio BIOS ROM, but it's unpopulated, and the M of PGM has been scratched off the PCB */
+	ROM_LOAD( "cave_m04701b032.u17",   0x400000, 0x400000, CRC(b46e22d1) SHA1(670853dc485942fb96380568494bdf3235f446ee) ) //music-1
+
+	ROM_REGION( 0x20000, "sram", 0 ) /* default settings */
+	ROM_LOAD( "ket_defaults.nv",  0x0000000, 0x020000, CRC(3ca892d8) SHA1(67430df5217e453ae8140c5653deeadfad8fa684) )
+ROM_END
+
+ROM_START( ketl2omote ) // shmupmame
+	ROM_REGION( 0x600000, "maincpu", 0 ) /* 68000 Code */
+	/* doesn't use a separate BIOS ROM */
+	ROM_LOAD16_WORD_SWAP( "ketsui_v100.u38", 0x000000, 0x200000, CRC(dfe62f3b) SHA1(baa58d1ce47a707f84f65779ac0689894793e9d9) )
+
+	ROM_REGION( 0x4000, "prot", 0 ) /* ARM protection ASIC - internal ROM */
+	ROM_LOAD( "ket_igs027a.bin", 0x000000, 0x04000, NO_DUMP )
+
+	ROM_REGION( 0xa00000, "igs023", 0 ) /* 8x8 Text Tiles + 32x32 BG Tiles */
+	ROM_LOAD( "pgm_t01s.rom", 0x000000, 0x200000, CRC(1a7123a0) SHA1(cc567f577bfbf45427b54d6695b11b74f2578af3) ) // same as standard PGM text BIOS - surface scratched to remove details
+	ROM_LOAD( "cave_t04701w064.u19",   0x180000, 0x800000, CRC(2665b041) SHA1(fb1107778b66f2af0de77ac82e1ee2902f53a959) ) //text-1
+
+	ROM_REGION16_LE( 0x1000000, "igs023:sprcol", 0 ) /* Sprite Colour Data */
+	ROM_LOAD( "cave_a04701w064.u7",    0x0000000, 0x0800000, CRC(5ef1b94b) SHA1(f10dfa46e0a4d297c3a856aea5b49d648f98935c) ) //image-1
+	ROM_LOAD( "cave_a04702w064.u8",    0x0800000, 0x0800000, CRC(26d6da7f) SHA1(f20e07a7994f41b5ed917f8b0119dc5542f3541c) ) //image-2
+
+	ROM_REGION16_LE( 0x0800000, "igs023:sprmask", 0 ) /* Sprite Masks + Colour Indexes */
+	ROM_LOAD( "cave_b04701w064.u1",    0x0000000, 0x0800000, CRC(1bec008d) SHA1(07d117dc2eebb35727fb18a7c563acbaf25a8d36) ) //bitmap-1
+
+	ROM_REGION( 0x800000, "ics", ROMREGION_ERASE00 ) /* Samples - (8 bit mono 11025Hz) - */
+	/* there is a position for the PGM audio BIOS ROM, but it's unpopulated, and the M of PGM has been scratched off the PCB */
+	ROM_LOAD( "cave_m04701b032.u17",   0x400000, 0x400000, CRC(b46e22d1) SHA1(670853dc485942fb96380568494bdf3235f446ee) ) //music-1
+
+	ROM_REGION( 0x20000, "sram", 0 ) /* default settings */
+	ROM_LOAD( "ket_defaults.nv",  0x0000000, 0x020000, CRC(3ca892d8) SHA1(67430df5217e453ae8140c5653deeadfad8fa684) )
+ROM_END
+
 ROM_START( ket1 ) // only difference between this and ket1 is the ROM fill on the unused area
 	ROM_REGION( 0x600000, "maincpu", 0 ) /* 68000 Code */
 	/* doesn't use a separate BIOS ROM */
@@ -5385,6 +5579,33 @@ ROM_START( ddpdojblk )
 	ROM_LOAD( "ddp3blk_defaults.nv",  0x0000000, 0x020000, CRC(c2282720) SHA1(80b7662a7577883dabd043b6500ae244379047c2) )
 ROM_END
 
+ROM_START( dojblkl2 ) // shmupmame
+	ROM_REGION( 0x600000, "maincpu", 0 ) /* 68000 Code */
+	ROM_LOAD16_WORD_SWAP( "ddp3_bios.u37",    0x00000, 0x080000, CRC(b3cc5c8f) SHA1(02d9511cf71e4a0d6ca8fd9a1ef2c79b0d001824) ) // uses a standard PGM BIOS with the startup logos hacked out
+	ROM_LOAD16_WORD_SWAP( "ddb10_10_8_434f.u45",  0x100000, 0x200000, CRC(d21561db) SHA1(66a0103bc5f17b28736b562e32807271a5afa261) )
+
+	ROM_REGION( 0x4000, "prot", 0 ) /* ARM protection ASIC - internal ROM */
+	ROM_LOAD( "ddp3_igs027a.bin", 0x000000, 0x04000, NO_DUMP )
+
+	ROM_REGION( 0xa00000, "igs023", 0 ) /* 8x8 Text Tiles + 32x32 BG Tiles */
+	ROM_LOAD( "pgm_t01s.rom", 0x000000, 0x200000, CRC(1a7123a0) SHA1(cc567f577bfbf45427b54d6695b11b74f2578af3) ) // same as standard PGM BIOS
+	ROM_LOAD( "cave_t04401w064.u19", 0x180000, 0x800000, CRC(3a95f19c) SHA1(fd3c47cf0b8b1e20c6bec4be68a089fc8bbf4dbe) ) //text-1
+
+	ROM_REGION16_LE( 0x2000000, "igs023:sprcol", 0 ) /* Sprite Colour Data */
+	ROM_LOAD( "cave_a04401w064.u7",  0x0000000, 0x0800000, CRC(ed229794) SHA1(1cf1863495a18c7c7d277a9be43ec116b00960b0) ) //image-1
+	ROM_LOAD( "cave_a04402w064.u8",  0x0800000, 0x0800000, CRC(752167b0) SHA1(c33c3398dd8e479c9d5bd348924958a6aecbf0fc) ) //image-2
+
+	ROM_REGION16_LE( 0x1000000, "igs023:sprmask", 0 ) /* Sprite Masks + Colour Indexes */
+	ROM_LOAD( "cave_b04401w064.u1",  0x0000000, 0x0800000, CRC(17731c9d) SHA1(0e0aa0ec01035323985ac8e08228a0fd6edf6689) ) //bitmap-1
+
+	ROM_REGION( 0x1000000, "ics", 0 ) /* Samples - (8 bit mono 11025Hz) - */
+	ROM_LOAD( "pgm_m01s.rom", 0x000000, 0x200000, CRC(45ae7159) SHA1(d3ed3ff3464557fd0df6b069b2e431528b0ebfa8) ) // same as standard PGM BIOS
+	ROM_LOAD( "cave_m04401b032.u17", 0x400000, 0x400000, CRC(5a0dbd76) SHA1(06ab202f6bd5ebfb35b9d8cc7a8fb83ec8840659) ) //music-1
+
+	ROM_REGION( 0x20000, "sram", 0 ) /* NVRAM with factory programmed values - needed to boot */
+	ROM_LOAD( "ddp3blk_defaults.nv",  0x0000000, 0x020000, CRC(c2282720) SHA1(80b7662a7577883dabd043b6500ae244379047c2) )
+ROM_END
+
 ROM_START( ddpdojblka )
 	ROM_REGION( 0x600000, "maincpu", 0 ) /* 68000 Code */
 	ROM_LOAD16_WORD_SWAP( "ddp3_bios.u37",    0x00000, 0x080000, CRC(b3cc5c8f) SHA1(02d9511cf71e4a0d6ca8fd9a1ef2c79b0d001824) ) // uses a standard PGM BIOS with the startup logos hacked out
@@ -5680,6 +5901,7 @@ GAME( 2002, ddpdoja,      ddp3,      pgm_arm_type1_cave,     ddp3,      pgm_arm_
 GAME( 2002, ddpdojb,      ddp3,      pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ddp3,     ROT270, "Cave (AMI license)", "DoDonPachi Dai-Ou-Jou (Japan, 2002.04.05 Master Ver)",       MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
 GAME( 2002, ddpdojp,      ddp3,      pgm,                    ddp3,      pgm_state,           init_pgm,      ROT270, "Cave (AMI license)", "DoDonPachi Dai-Ou-Jou (Japan, 2002.04.05 Master Ver, location test)",       MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE ) // unprotected, but still has strings related to the protection ASIC
 GAME( 2002, ddpdojblk,    ddp3,      pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ddp3,     ROT270, "Cave (AMI license)", "DoDonPachi Dai-Ou-Jou Black Label (Japan, 2002.10.07.Black Ver, newer)",        MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE ) // Displays "2002.04.05.Master Ver" (old) or "2002.10.07.Black Ver" (new)
+GAME( 2002, dojblkl2,     ddpdojblk, pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_dojblkl2, ROT270, "hack (nimitz)",      "DoDonPachi Dai-Ou-Jou Black Label (Loop2 Start, shmupmame)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
 GAME( 2002, ddpdojblka,   ddp3,      pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ddp3,     ROT270, "Cave (AMI license)", "DoDonPachi Dai-Ou-Jou Black Label (Japan, 2002.10.07.Black Ver, older)",        MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE ) // Displays "2002.04.05.Master Ver" (old) or "2002.10.07.Black Ver" (new)
 GAME( 2002, ddpdojblkb,   ddp3,      pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ddp3,     ROT270, "Cave (AMI license)", "DoDonPachi Dai-Ou-Jou Black Label (Japan, 2002.10.07 Black Ver)",        MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE ) // Displays "2002.04.05.Master Ver" (old) or "2002.10.07 Black Ver" (new)
 GAME( 2012, ddpdojblkbl,  ddp3,      pgm_arm_type1,          pgm,       pgm_arm_type1_state, init_kovsh,    ROT270, "bootleg",            "DoDonPachi Dai-Ou-Jou Black Label (Japan, 2002.10.07 Black Ver., bootleg Knights of Valour Super Heroes conversion)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE ) // the extra . in the revision has been added by bootlegger
@@ -5688,6 +5910,8 @@ GAME( 2012, ddpdojblkbl,  ddp3,      pgm_arm_type1,          pgm,       pgm_arm_
 // the only difference between 'ket' and 'ket1' is the ROM fill at 0x1443bc-0x1c88cd, on ket1 it seems to be randomized / garbage data, on ket it's all 0xff, both have been seen on more than one PCB.
 GAME( 2002, ket,          0,         pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ket,      ROT270, "Cave (AMI license)", "Ketsui: Kizuna Jigoku Tachi (2003/01/01. Master Ver.)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
 GAME( 2002, ket1,         ket,       pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ket,      ROT270, "Cave (AMI license)", "Ketsui: Kizuna Jigoku Tachi (2003/01/01. Master Ver.) (alt ROM fill)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+GAME( 2002, ketl2ura,     ket,       pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ketl2ura,   ROT270, "hack (nimitz)",    "Ketsui (Ura Loop Start, shmupmame)",   MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+GAME( 2002, ketl2omote,   ket,       pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ketl2omote, ROT270, "hack (nimitz)",    "Ketsui (Omote Loop Start, shmupmame)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
 GAME( 2002, keta,         ket,       pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ket,      ROT270, "Cave (AMI license)", "Ketsui: Kizuna Jigoku Tachi (2003/01/01 Master Ver.)",  MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
 GAME( 2002, ketb,         ket,       pgm_arm_type1_cave,     ddp3,      pgm_arm_type1_state, init_ket,      ROT270, "Cave (AMI license)", "Ketsui: Kizuna Jigoku Tachi (2003/01/01 Master Ver)",   MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
 GAME( 2002, ketbl,        ket,       pgm_arm_type2,          pgm,       pgm_arm_type2_state, init_ddp2,     ROT270, "bootleg",            "Ketsui: Kizuna Jigoku Tachi (2003/01/01. Master Ver., bootleg cartridge conversion)", MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )

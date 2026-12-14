@@ -9,6 +9,7 @@
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 
 #include "crsshair.h"
 #include "debugger.h"
@@ -31,6 +32,8 @@
 
 #include <bit>
 #include <cstdio>
+#include <cstdlib>
+#include <deque>
 
 
 //**************************************************************************
@@ -211,13 +214,132 @@ void video_manager::set_frameskip(int frameskip)
 //  operations
 //-------------------------------------------------
 
+// shmupmame
+namespace {
+struct runahead_verify
+{
+	bool enabled = getenv("SHMUP_RUNAHEAD_VERIFY") != nullptr;
+	u64 real_frames = 0;                            // real frames completed
+	std::deque<std::pair<u64, u64>> expected;       // (real frame number, hash of the frame shown for it)
+	u32 match = 0, mismatch = 0, changed = 0;
+	u64 last = 0;
+	std::vector<u32> buf;
+
+	void expect(u64 frame, u64 hash) { expected.emplace_back(frame, hash); }
+
+	// called after each real frame: compare with the speculative frame shown for it
+	void check_real_frame(running_machine &machine)
+	{
+		real_frames++;
+		while (!expected.empty() && expected.front().first < real_frames)
+			expected.pop_front();
+		if (expected.empty() || expected.front().first != real_frames)
+			return;
+		u64 const real = screen_hash(machine, false); // real frames don't swap (see frame_update)
+		if (real == expected.front().second)
+			match++;
+		else
+		{
+			mismatch++;
+			osd_printf_info("Run-ahead check: real frame %llu differs from the frame shown for it\n", (unsigned long long)real_frames);
+		}
+		expected.pop_front();
+		if (real != last)
+			changed++;
+		last = real;
+		if (((match + mismatch) % 600) == 0)
+			osd_printf_info("Run-ahead check: %u shown frames matched the real frame, %u differed (screen changed in %u)\n", match, mismatch, changed);
+	}
+
+	// swapped: update_quads() ran (the frame just drawn is the texture bitmap if the screen is live)
+	u64 screen_hash(running_machine &machine, bool swapped = true)
+	{
+		screen_device *const screen = screen_device_enumerator(machine.root_device()).first();
+		if (!screen)
+			return 0;
+		const rectangle &va = screen->visible_area();
+		u64 h = 1469598103934665603ULL;
+		if (!swapped || !machine.render().is_live(*screen))
+		{
+			// not rendered: no bitmap swap, pixels() reads the frame just drawn
+			buf.resize(size_t(va.width()) * va.height());
+			screen->pixels(buf.data());
+			for (u32 v : buf)
+				h = (h ^ v) * 1099511628211ULL;
+			return h;
+		}
+		// rendered: update_quads() swapped the bitmaps, the frame just drawn is the texture bitmap
+		screen_bitmap &bm = screen->curbitmap();
+		if (!bm.valid())
+			return 0;
+		const rgb_t *pal = screen->has_palette() ? screen->palette().palette()->entry_list_adjusted() : nullptr;
+		for (int y = va.min_y; y <= va.max_y; y++)
+			for (int x = va.min_x; x <= va.max_x; x++)
+			{
+				u32 v = (bm.format() == BITMAP_FORMAT_IND16) ? (pal ? u32(pal[bm.as_ind16().pix(y, x)]) : bm.as_ind16().pix(y, x)) : bm.as_rgb32().pix(y, x);
+				h = (h ^ v) * 1099511628211ULL;
+			}
+		return h;
+	}
+};
+runahead_verify s_runahead_verify;
+
+// SHMUP_PRESENT_LOG=<file>: hash of every presented frame, to measure input to screen delay
+struct present_log
+{
+	FILE *f = nullptr;
+	u32 n = 0;
+	u64 real = 0; // real frames emulated (counted at their frame update)
+	present_log() { if (char const *const p = getenv("SHMUP_PRESENT_LOG")) f = fopen(p, "w"); }
+	~present_log() { if (f) fclose(f); }
+	void log(running_machine &machine) { if (f) { fprintf(f, "%u %016llx %llu\n", n++, (unsigned long long)s_runahead_verify.screen_hash(machine), (unsigned long long)real); fflush(f); } }
+};
+present_log s_present_log;
+}
+
 void video_manager::frame_update(bool from_debugger)
 {
 	// only render sound and video if we're in the running phase
 	machine_phase const phase = machine().phase();
+
+	// shmupmame
+	bool const runahead = shmup_runahead::active() && (phase == machine_phase::RUNNING) && !machine().paused() && !from_debugger;
+	if (runahead && shmup_runahead::speculating())
+	{
+		finish_screen_updates();
+		if (shmup_runahead::last_speculative_frame())
+		{
+			// show the last speculative frame of the cycle
+			s_present_log.log(machine());
+			if (s_runahead_verify.enabled)
+				s_runahead_verify.expect(s_runahead_verify.real_frames + shmup_runahead::g_cycle_frames, s_runahead_verify.screen_hash(machine()));
+			auto profile = g_profiler.start(PROFILER_BLIT);
+			machine().osd().update(false);
+		}
+		shmup_runahead::speculative_frame_done();
+		return;
+	}
+
 	bool skipped_it = m_skipping_this_frame;
 	bool const update_screens = (phase == machine_phase::RUNNING) && (!machine().paused() || machine().options().update_in_pause());
-	bool anything_changed = update_screens && finish_screen_updates();
+	if (update_screens)
+		s_present_log.real++;
+
+	bool anything_changed;
+	if (runahead && update_screens)
+	{
+		// shmupmame
+		for (screen_device &screen : screen_device_enumerator(machine().root_device()))
+			screen.update_partial(screen.visible_area().max_y);
+		anything_changed = true;
+	}
+	else
+		anything_changed = update_screens && finish_screen_updates();
+	if (!runahead && update_screens)
+		s_present_log.log(machine());
+
+	if (runahead && s_runahead_verify.enabled)
+		s_runahead_verify.check_real_frame(machine());
 
 	// update inputs and draw the user interface
 	machine().osd().input_update(true);
@@ -242,7 +364,7 @@ void video_manager::frame_update(bool from_debugger)
 	// ask the OSD to update
 	{
 		auto profile = g_profiler.start(PROFILER_BLIT);
-		machine().osd().update(!from_debugger && skipped_it);
+		machine().osd().update(runahead || (!from_debugger && skipped_it)); // shmupmame
 	}
 
 	// we synchronize after rendering instead of before, if low latency mode is enabled
@@ -265,6 +387,10 @@ void video_manager::frame_update(bool from_debugger)
 		if (!skipped_it && phase > machine_phase::INIT)
 			recompute_speed(current_time);
 	}
+
+	// shmupmame
+	if (runahead)
+		shmup_runahead::real_frame_done();
 
 	// call the end-of-frame callback
 	if (phase == machine_phase::RUNNING)
@@ -533,6 +659,10 @@ void video_manager::screenless_update_callback(s32 param)
 
 void video_manager::postload()
 {
+	// shmupmame
+	if (shmup_runahead::restoring())
+		return;
+
 	attotime const emutime = machine().time();
 	for (const auto &x : m_movie_recordings)
 		x->set_next_frame_time(emutime);

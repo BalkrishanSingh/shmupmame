@@ -50,12 +50,20 @@ public:
 
 	void init_sngkace() ATTR_COLD;
 	void init_gunbird() ATTR_COLD;
+	void init_gunbirdl2() ATTR_COLD; // shmupmame
+
+	// shmupmame: loop 2 start - when the real game's new-game code sets the stage index
+	// to 0 (identified by the write's PC and the return address on the stack), write the
+	// loop 2 stage 1 index instead. Attract demos use other callers and are left alone.
+	struct loop2_config { offs_t addr; u32 mask; offs_t pc; u32 ret_offset; offs_t ret; u32 stage; };
 
 	int z80_nmi_r();
 
 protected:
 	virtual void machine_start() override ATTR_COLD;
 	virtual void video_start() override ATTR_COLD;
+
+	const loop2_config *m_loop2 = nullptr; // shmupmame
 
 	/* memory pointers */
 	memory_share_array_creator<u16, 2> m_vram;
@@ -170,6 +178,7 @@ public:
 	void init_s1945a() ATTR_COLD;
 	void init_s1945j() ATTR_COLD;
 	void init_s1945() ATTR_COLD;
+	void init_s1945l2() ATTR_COLD; // shmupmame
 	void init_tengai() ATTR_COLD;
 
 	int mcu_status_r();

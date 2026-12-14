@@ -139,6 +139,7 @@ Stephh's notes (based on the games M68000 code and some tests) :
 ******************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 
 #include "cpu/m68000/m68000.h"
 #include "cpu/z80/z80.h"
@@ -229,15 +230,20 @@ private:
 
 void mcatadv_state::draw_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
-	const u16 *source = (m_spriteram->buffer() + (m_spriteram->bytes() / 2) / 2);
+	// shmupmame
+	const bool bypass = shmup_bypass::on();
+	const u16 *const base = bypass ? m_spriteram->live() : m_spriteram->buffer();
+	const u16 *source = (base + (m_spriteram->bytes() / 2) / 2);
 	source -= 4;
-	const u16 *finish = m_spriteram->buffer();
+	const u16 *finish = base;
 	const int global_x = m_vidregs->live()[0] - 0x184;
 	const int global_y = m_vidregs->live()[1] - 0x1f1;
 
 	const u32 sprmask = m_sprdata.bytes() - 1;
 
-	if (m_vidregs->buffer()[2] == 0x0001) // double buffered
+	if (bypass)
+		;
+	else if (m_vidregs->buffer()[2] == 0x0001) // double buffered
 	{
 		source += (m_spriteram->bytes() / 2) / 2;
 		finish += (m_spriteram->bytes() / 2) / 2;
@@ -420,6 +426,7 @@ u32 mcatadv_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, co
 
 void mcatadv_state::video_start()
 {
+	shmup_bypass::set_available(true); // shmupmame
 	m_palette_bank[0] = m_palette_bank[1] = 0;
 }
 

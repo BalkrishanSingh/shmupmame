@@ -29,6 +29,7 @@ class raizing_base_state : public driver_device
 public:
 	raizing_base_state(const machine_config &mconfig, device_type type, const char *tag)
 		: driver_device(mconfig, type, tag)
+		, m_mainram(*this, "mainram")
 		, m_tx_gfxram(*this, "tx_gfxram")
 		, m_audiobank(*this, "audiobank")
 		, m_raizing_okibank{
@@ -55,7 +56,8 @@ protected:
 	void raizing_oki_bankswitch_w(offs_t offset, u8 data);
 	void install_raizing_okibank(int chip);
 	void raizing_oki_reset();
-
+	required_shared_ptr<uint16_t> m_mainram;
+	bool m_delag_bgaregga = false;
 	void common_mem(address_map &map, offs_t rom_limit) ATTR_COLD;
 
 	// similar as NMK112, but GAL-driven; NOT actual NMK112 is present

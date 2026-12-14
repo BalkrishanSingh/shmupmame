@@ -620,6 +620,7 @@ Stephh's inputs notes (based on some tests on the "parent" set) :
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 
 #include "cps1.h"
 #include "cps2comm.h"
@@ -629,6 +630,8 @@ Stephh's inputs notes (based on some tests on the "parent" set) :
 #include "machine/eepromser.h"
 
 #include "speaker.h"
+
+#include "mmatrix_patch.h" //mmatrix patch by trap0xf
 
 namespace {
 
@@ -668,6 +671,10 @@ public:
 
 	void init_cps2() ATTR_COLD;
 	void init_cps2nc() ATTR_COLD;
+	void init_mmatrix() ATTR_COLD; // shmupmame
+	void init_19xx() ATTR_COLD; // shmupmame
+	void init_dimahoo() ATTR_COLD; // shmupmame
+	void init_progearjl2() ATTR_COLD; // shmupmame
 	void init_gigaman2() ATTR_COLD;
 	void init_pzloop2() ATTR_COLD;
 	void init_singbrd() ATTR_COLD;
@@ -704,6 +711,13 @@ private:
 	virtual void find_last_sprite() override;
 	void cps2_render_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect, uint32_t *primasks);
 	void cps2_objram_latch(int state);
+	void progear_loop2_vblank(int state); // shmupmame
+	bool m_progear_loop2 = false;
+	u8 m_pg_state = 0;
+	u8 m_pg_prev_lives[2] = { 0, 0 };
+	u16 m_pg_prev_launch = 0;
+	u16 m_pg_timer = 0;
+	uint32_t screen_update_cps2(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect); // shmupmame
 	uint16_t *cps2_objbase();
 	virtual void render_layers(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect) override;
 
@@ -789,6 +803,8 @@ void cps2_state::cps2_gfx_decode()
 void cps2_state::video_start()
 {
 	cps_state::video_start();
+	m_delag_cps1 = false; // shmupmame
+	shmup_bypass::set_available(m_delag); // shmupmame
 
 	m_cps2_obj_size = 0x2000;
 	m_cps2_buffered_obj = make_unique_clear<uint16_t[]>(m_cps2_obj_size / 2);
@@ -1063,6 +1079,65 @@ void cps2_state::render_layers(screen_device &screen, bitmap_ind16 &bitmap, cons
 }
 
 
+// shmupmame
+uint32_t cps2_state::screen_update_cps2(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
+{
+	if (m_delag && shmup_bypass::on())
+	{
+		m_pri_ctrl = m_output[CPS2_OBJ_PRI];
+		memcpy(m_cps2_buffered_obj.get(), cps2_objbase(), m_cps2_obj_size);
+	}
+	return screen_update_cps1(screen, bitmap, cliprect);
+}
+
+// shmupmame
+void cps2_state::progear_loop2_vblank(int state)
+{
+	if (!state || !m_progear_loop2)
+		return;
+
+	address_space &mem = m_maincpu->space(AS_PROGRAM);
+	const u16 launch = mem.read_word(0xff236e);
+
+	switch (m_pg_state)
+	{
+	case 0: // wait for a real game start: lives 0 -> 1..9, not the attract demo, loop 1 stage 1
+		for (int p = 0; p < 2; p++)
+		{
+			const u8 lives = mem.read_byte(0xff3f73 + p * 2);
+			if (m_pg_prev_lives[p] == 0 && lives >= 1 && lives <= 9 && !BIT(mem.read_byte(0xff3ecd), 7)
+					&& mem.read_word(0xff3fa2) == 0 && mem.read_word(0xff3fa8) == 0)
+				m_pg_state = 1;
+		}
+		break;
+	case 1: // wait for the end of the launch sequence
+		if (m_pg_prev_launch == 0x9200 && launch == 0x9000)
+		{
+			m_pg_state = 2;
+			m_pg_timer = 0;
+		}
+		break;
+	case 2:
+		m_pg_timer++;
+		if (m_pg_timer == 1)
+			mem.write_word(0xff3fa8, 1);   // stage-1 setup sees loop 2
+		else if (m_pg_timer == 60)
+			mem.write_word(0xff3fa8, 0);   // ship setup (~+85..+105) as a new game
+		else if (m_pg_timer == 130)
+		{
+			mem.write_word(0xff3fa8, 1);   // loop 2 from here on
+			mem.write_byte(0xff4303, 8);   // P1 / P2 max shot, as it would be after loop 1
+			mem.write_byte(0xff4363, 8);
+			m_pg_state = 0;
+		}
+		break;
+	}
+
+	for (int p = 0; p < 2; p++)
+		m_pg_prev_lives[p] = mem.read_byte(0xff3f73 + p * 2);
+	m_pg_prev_launch = launch;
+}
+
 void cps2_state::cps2_objram_latch(int state)
 {
 	if (state)
@@ -1304,7 +1379,7 @@ void cps2_state::cps2_comm_base_map(address_map &map)
 void cps2_state::cps2_map(address_map &map)
 {
 	cps2_base_map(map);
-	map(0xff0000, 0xffffff).ram();                                                                                                    // RAM
+	map(0xff0000, 0xffffff).ram().share("mainram");	                                                                                                  // RAM
 }
 
 void cps2_state::cps2_comm_map(address_map &map)
@@ -1756,9 +1831,10 @@ void cps2_state::cps2(machine_config &config)
 	// Video hardware
 	SCREEN(config, m_screen, SCREEN_TYPE_RASTER);
 	m_screen->set_raw(CPS_PIXEL_CLOCK, CPS_HTOTAL, CPS_HBEND, CPS_HBSTART, CPS_VTOTAL, CPS_VBEND, CPS_VBSTART);
-	m_screen->set_screen_update(FUNC(cps2_state::screen_update_cps1));
+	m_screen->set_screen_update(FUNC(cps2_state::screen_update_cps2)); // shmupmame
 	m_screen->screen_vblank().set(FUNC(cps2_state::screen_vblank_cps1));
 	m_screen->screen_vblank().append(FUNC(cps2_state::cps2_objram_latch));
+	m_screen->screen_vblank().append(FUNC(cps2_state::progear_loop2_vblank)); // shmupmame
 	m_screen->set_palette(m_palette);
 
 	GFXDECODE(config, m_gfxdecode, m_palette, gfx_cps1);
@@ -6525,6 +6601,35 @@ ROM_START( progearj )
 	ROM_LOAD( "progearj.key", 0x000000, 0x000014, CRC(d8d515e5) SHA1(d0cfe4effac0e9ede8ad31db8972436638ff8d6f) )
 ROM_END
 
+ROM_START( progearjl2 ) // shmupmame
+	ROM_REGION( CODE_SIZE, "maincpu", 0 ) // 68000 code
+	ROM_LOAD16_WORD_SWAP( "pgaj.03", 0x000000, 0x80000, CRC(06dbba54) SHA1(b0b808e9974c727bd187f2cdcba71a301b78c759) )
+	ROM_LOAD16_WORD_SWAP( "pgaj.04", 0x080000, 0x80000, CRC(a1f1f1bc) SHA1(839cdc89d9483632883c185951c76deb4ff7657e) )
+
+	ROM_REGION( 0x1000000, "gfx", 0 )
+	ROM_LOAD64_BYTE( "pga-simm.01c",   0x0000000, 0x200000,  CRC(452f98b0) SHA1(a10e615c32098f6d25becd466da8faa967523a7b) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.01d",   0x0000001, 0x200000,  CRC(9e672092) SHA1(fce0b8b43a1c069262f4e3e81c1a04621e232c88) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.01a",   0x0000002, 0x200000,  CRC(ae9ddafe) SHA1(afbb26fed6cd0cb5c0099a10d35aeb453318c14d) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.01b",   0x0000003, 0x200000,  CRC(94d72d94) SHA1(df6a3fe49c008f73b160eb6f2a44dc371ff73cba) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.03c",   0x0000004, 0x200000,  CRC(48a1886d) SHA1(ebf44b42d784924e08a832a7e5f66a887bab244b) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.03d",   0x0000005, 0x200000,  CRC(172d7e37) SHA1(0eaedd24cd3fa87b6f35fbd63078d40c493c92d0) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.03a",   0x0000006, 0x200000,  CRC(9ee33d98) SHA1(85d1bd31940e35ac8c732165020881a2d65cd6b1) ) // ROM on a SIMM
+	ROM_LOAD64_BYTE( "pga-simm.03b",   0x0000007, 0x200000,  CRC(848dee32) SHA1(c591288e86ad1624d0fe66563808af9fac786e64) ) // ROM on a SIMM
+
+	ROM_REGION( QSOUND_SIZE, "audiocpu", 0 ) // 64k for the audio CPU (+banks)
+	ROM_LOAD( "pga.01",   0x00000, 0x08000, CRC(bdbfa992) SHA1(7c5496c1daaea6a7ab95c0b25625d325ec3427cc) )
+	ROM_CONTINUE(         0x10000, 0x18000 )
+
+	ROM_REGION( 0x800000, "qsound", 0 ) // QSound samples
+	ROM_LOAD16_WORD_SWAP( "pga-simm.05a",   0x000000, 0x200000, CRC(c0aac80c) SHA1(91784d35d4f7e113529bb5be6081b67094b150ea) ) // ROM on a SIMM
+	ROM_LOAD16_WORD_SWAP( "pga-simm.05b",   0x200000, 0x200000, CRC(37a65d86) SHA1(374d562a4648734f82aa2ddb6d258e870896dd45) ) // ROM on a SIMM
+	ROM_LOAD16_WORD_SWAP( "pga-simm.06a",   0x400000, 0x200000, CRC(d3f1e934) SHA1(5dcea28c873d0d472f5b94e07d97cd77ace2b252) ) // ROM on a SIMM
+	ROM_LOAD16_WORD_SWAP( "pga-simm.06b",   0x600000, 0x200000, CRC(8b39489a) SHA1(fd790efaf37dc2c4c16f657941044e3e2d3c2711) ) // ROM on a SIMM
+
+	ROM_REGION( 0x20, "key", 0 )
+	ROM_LOAD( "progearj.key", 0x000000, 0x000014, CRC(d8d515e5) SHA1(d0cfe4effac0e9ede8ad31db8972436638ff8d6f) )
+ROM_END
+
 ROM_START( progeara )
 	ROM_REGION( CODE_SIZE, "maincpu", 0 ) // 68000 code
 	ROM_LOAD16_WORD_SWAP( "pgaa.03", 0x000000, 0x80000, CRC(25e6e2ce) SHA1(15b702ccc2bab7f2f9e7724ed83931c686763ffe) )
@@ -10932,6 +11037,34 @@ void cps2_state::init_cps2crypt()
 	}
 }
 
+void cps2_state::init_progearjl2()
+{
+	init_cps2();
+	m_progear_loop2 = true;
+	save_item(NAME(m_pg_state));
+	save_item(NAME(m_pg_prev_lives));
+	save_item(NAME(m_pg_prev_launch));
+	save_item(NAME(m_pg_timer));
+}
+
+void cps2_state::init_mmatrix()
+{
+    init_cps2();
+
+	mmatrix_apply_patch(memregion("maincpu")->base(), m_decrypted_opcodes, memregion("audiocpu")->base());
+}
+
+void cps2_state::init_19xx()
+{
+	m_delag = false;
+    init_cps2();
+}
+
+void cps2_state::init_dimahoo()
+{
+	m_delag = false;
+    init_cps2();
+}
 
 
 void cps2_state::init_cps2()
@@ -12677,15 +12810,15 @@ GAME( 1995, msha,       msh,      cps2,     cps2_2p6b, cps2_state, init_cps2,   
 GAME( 1995, mshh,       msh,      cps2,     cps2_2p6b, cps2_state, init_cps2,     ROT0,   "Capcom", "Marvel Super Heroes (Hispanic 951117)",                                         MACHINE_SUPPORTS_SAVE )
 GAME( 1995, mshb,       msh,      cps2,     cps2_2p6b, cps2_state, init_cps2,     ROT0,   "Capcom", "Marvel Super Heroes (Brazil 951117)",                                           MACHINE_SUPPORTS_SAVE )
 GAME( 1995, mshbr1,     msh,      cps2,     cps2_2p6b, cps2_state, init_cps2,     ROT0,   "Capcom", "Marvel Super Heroes (Brazil 951024)",                                           MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xx,       0,        cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Europe 960104)",                                 MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxu,      19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (USA 951207)",                                    MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxa,      19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Asia 960104)",                                   MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxar1,    19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Asia 951207)",                                   MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxj,      19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Japan 960104, yellow case)",                     MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxjr1,    19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Japan 951225)",                                  MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxjr2,    19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Japan 951207)",                                  MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxh,      19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Hispanic 951218)",                               MACHINE_SUPPORTS_SAVE )
-GAME( 1996, 19xxb,      19xx,     cps2,     cps2_2p2b, cps2_state, init_cps2,     ROT270, "Capcom", "19XX: The War Against Destiny (Brazil 951218)",                                 MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xx,       0,        cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Europe 960104)",                                 MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxu,      19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (USA 951207)",                                    MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxa,      19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Asia 960104)",                                   MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxar1,    19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Asia 951207)",                                   MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxj,      19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Japan 960104, yellow case)",                     MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxjr1,    19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Japan 951225)",                                  MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxjr2,    19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Japan 951207)",                                  MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxh,      19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Hispanic 951218)",                               MACHINE_SUPPORTS_SAVE )
+GAME( 1996, 19xxb,      19xx,     cps2,     cps2_2p2b, cps2_state, init_19xx,     ROT270, "Capcom", "19XX: The War Against Destiny (Brazil 951218)",                                 MACHINE_SUPPORTS_SAVE )
 GAME( 1996, ddsom,      0,        cps2,     cps2_4p4b, cps2_state, init_cps2,     ROT0,   "Capcom", "Dungeons & Dragons: Shadow over Mystara (Europe 960619)",                       MACHINE_SUPPORTS_SAVE )
 GAME( 1996, ddsomr1,    ddsom,    cps2,     cps2_4p4b, cps2_state, init_cps2,     ROT0,   "Capcom", "Dungeons & Dragons: Shadow over Mystara (Europe 960223)",                       MACHINE_SUPPORTS_SAVE )
 GAME( 1996, ddsomr2,    ddsom,    cps2,     cps2_4p4b, cps2_state, init_cps2,     ROT0,   "Capcom", "Dungeons & Dragons: Shadow over Mystara (Europe 960209)",                       MACHINE_SUPPORTS_SAVE )
@@ -12810,9 +12943,9 @@ GAME( 1999, gigawingj,  gigawing, cps2, cps2_2p2b, cps2_state, init_cps2,     RO
 GAME( 1999, gigawinga,  gigawing, cps2, cps2_2p2b, cps2_state, init_cps2,     ROT0,   "Takumi (Capcom license)", "Giga Wing (Asia 990222)",                          MACHINE_SUPPORTS_SAVE )
 GAME( 1999, gigawingh,  gigawing, cps2, cps2_2p2b, cps2_state, init_cps2,     ROT0,   "Takumi (Capcom license)", "Giga Wing (Hispanic 990222)",                      MACHINE_SUPPORTS_SAVE )
 GAME( 1999, gigawingb,  gigawing, cps2, cps2_2p2b, cps2_state, init_cps2,     ROT0,   "Takumi (Capcom license)", "Giga Wing (Brazil 990222)",                        MACHINE_SUPPORTS_SAVE )
-GAME( 2000, mmatrix,    0,        cps2, cps2_2p1b, cps2_state, init_cps2,     ROT0,   "Takumi (Capcom license)", "Mars Matrix: Hyper Solid Shooting (USA 000412)",   MACHINE_SUPPORTS_SAVE )
-GAME( 2000, mmatrixa,   mmatrix,  cps2, cps2_2p1b, cps2_state, init_cps2,     ROT0,   "Takumi (Capcom license)", "Mars Matrix: Hyper Solid Shooting (Asia 000412)",  MACHINE_SUPPORTS_SAVE )
-GAME( 2000, mmatrixj,   mmatrix,  cps2, cps2_2p1b, cps2_state, init_cps2,     ROT0,   "Takumi (Capcom license)", "Mars Matrix: Hyper Solid Shooting (Japan 000412)", MACHINE_SUPPORTS_SAVE )
+GAME( 2000, mmatrix,    0,        cps2, cps2_2p3b, cps2_state, init_mmatrix,     ROT0,   "Takumi (trap0xf improved)", "Mars Matrix: Hyper Solid Shooting (USA 000412)",   MACHINE_SUPPORTS_SAVE )
+GAME( 2000, mmatrixa,   mmatrix,  cps2, cps2_2p3b, cps2_state, init_mmatrix,     ROT0,   "Takumi (trap0xf improved)", "Mars Matrix: Hyper Solid Shooting (Asia 000412)",  MACHINE_SUPPORTS_SAVE )
+GAME( 2000, mmatrixj,   mmatrix,  cps2, cps2_2p3b, cps2_state, init_mmatrix,     ROT0,   "Takumi (trap0xf improved)", "Mars Matrix: Hyper Solid Shooting (Japan 000412)", MACHINE_SUPPORTS_SAVE )
 
 // Games released on CPS-2 hardware by Mitchell
 
@@ -12830,9 +12963,9 @@ GAME( 2001, chokop,     choko,   dead_cps2, choko,     cps2_state, init_cps2,   
 
 // Games released on CPS-2 hardware by Eighting/Raizing
 
-GAME( 2000, dimahoo,    0,        cps2, cps2_2p3b, cps2_state, init_cps2,     ROT270, "Eighting / Raizing (Capcom license)", "Dimahoo (Europe 000121)",               MACHINE_SUPPORTS_SAVE )
-GAME( 2000, dimahoou,   dimahoo,  cps2, cps2_2p3b, cps2_state, init_cps2,     ROT270, "Eighting / Raizing (Capcom license)", "Dimahoo (USA 000121)",                  MACHINE_SUPPORTS_SAVE )
-GAME( 2000, gmahou,     dimahoo,  cps2, cps2_2p3b, cps2_state, init_cps2,     ROT270, "Eighting / Raizing (Capcom license)", "Great Mahou Daisakusen (Japan 000121)", MACHINE_SUPPORTS_SAVE )
+GAME( 2000, dimahoo,    0,        cps2, cps2_2p3b, cps2_state, init_dimahoo,     ROT270, "Eighting / Raizing (Capcom license)", "Dimahoo (Europe 000121)",               MACHINE_SUPPORTS_SAVE )
+GAME( 2000, dimahoou,   dimahoo,  cps2, cps2_2p3b, cps2_state, init_dimahoo,     ROT270, "Eighting / Raizing (Capcom license)", "Dimahoo (USA 000121)",                  MACHINE_SUPPORTS_SAVE )
+GAME( 2000, gmahou,     dimahoo,  cps2, cps2_2p3b, cps2_state, init_dimahoo,     ROT270, "Eighting / Raizing (Capcom license)", "Great Mahou Daisakusen (Japan 000121)", MACHINE_SUPPORTS_SAVE )
 GAME( 2000, 1944,       0,        cps2, cps2_2p2b, cps2_state, init_cps2,     ROT0,   "Eighting / Raizing (Capcom license)", "1944: The Loop Master (Europe 000620)", MACHINE_SUPPORTS_SAVE )
 GAME( 2000, 1944j,      1944,     cps2, cps2_2p2b, cps2_state, init_cps2,     ROT0,   "Eighting / Raizing (Capcom license)", "1944: The Loop Master (Japan 000620)",  MACHINE_SUPPORTS_SAVE )
 GAME( 2000, 1944u,      1944,     cps2, cps2_2p2b, cps2_state, init_cps2,     ROT0,   "Eighting / Raizing (Capcom license)", "1944: The Loop Master (USA 000620)",    MACHINE_SUPPORTS_SAVE )
@@ -12842,6 +12975,7 @@ GAME( 2000, 1944u,      1944,     cps2, cps2_2p2b, cps2_state, init_cps2,     RO
 GAME( 2001, progear,    0,        cps2, cps2_2p3b, cps2_state, init_cps2,     ROT0,   "Cave (Capcom license)", "Progear (Europe 010117)",          MACHINE_SUPPORTS_SAVE )
 GAME( 2001, progearu,   progear,  cps2, cps2_2p3b, cps2_state, init_cps2,     ROT0,   "Cave (Capcom license)", "Progear (USA 010117)",             MACHINE_SUPPORTS_SAVE )
 GAME( 2001, progearj,   progear,  cps2, cps2_2p3b, cps2_state, init_cps2,     ROT0,   "Cave (Capcom license)", "Progear no Arashi (Japan 010117)", MACHINE_SUPPORTS_SAVE )
+GAME( 2001, progearjl2, progearj, cps2, cps2_2p3b, cps2_state, init_progearjl2, ROT0,   "hack (shmupmame)", "Progear no Arashi (Japan 010117) (Loop2 start, shmupmame)", MACHINE_SUPPORTS_SAVE )
 GAME( 2001, progeara,   progear,  cps2, cps2_2p3b, cps2_state, init_cps2,     ROT0,   "Cave (Capcom license)", "Progear (Asia 010117)",            MACHINE_SUPPORTS_SAVE )
 
 

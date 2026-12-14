@@ -14,6 +14,7 @@
 
 #include "emupal.h"
 #include "screen.h"
+#include "endianness.h" // shmupmame
 #include "speaker.h"
 
 /*
@@ -40,6 +41,7 @@ public:
 	vfive_state(const machine_config &mconfig, device_type type, const char *tag)
 		: driver_device(mconfig, type, tag)
 		, m_shared_ram(*this, "shared_ram")
+		, m_mainram(*this, "mainram") // shmupmame
 		, m_maincpu(*this, "maincpu")
 		, m_audiocpu(*this, "audiocpu")
 		, m_vdp(*this, "gp9001")
@@ -49,6 +51,7 @@ public:
 	{ }
 
 	void vfive(machine_config &config);
+	void init_vfivel2() ATTR_COLD; // shmupmame
 
 protected:
 	virtual void machine_reset() override ATTR_COLD;
@@ -66,6 +69,9 @@ private:
 	void screen_vblank(int state);
 
 	required_shared_ptr<u8> m_shared_ram; // 8 bit RAM shared between 68K and sound CPU
+	required_shared_ptr<u16> m_mainram; // shmupmame
+	bool m_loop2 = false; // shmupmame
+	u8 m_loop2_prev_lives = 0; // shmupmame
 	required_device<m68000_base_device> m_maincpu;
 	required_device<cpu_device> m_audiocpu;
 	required_device<gp9001vdp_device> m_vdp;
@@ -88,6 +94,16 @@ void vfive_state::screen_vblank(int state)
 	if (state) // rising edge
 	{
 		m_vdp->screen_eof();
+
+		// shmupmame
+		if (m_loop2)
+		{
+			auto ram = util::big_endian_cast<u8>(m_mainram.target());
+			const u8 lives = ram[0x063b], loop = ram[0x0643], stage = ram[0x0645];
+			if (m_loop2_prev_lives == 0 && lives != 0 && loop == 0 && stage == 0)
+				ram[0x0643] = 1;
+			m_loop2_prev_lives = lives;
+		}
 	}
 }
 
@@ -95,6 +111,13 @@ void vfive_state::reset_audiocpu(int state)
 {
 	if (state)
 		coin_sound_reset_w(0);
+}
+
+// shmupmame
+void vfive_state::init_vfivel2()
+{
+	m_loop2 = true;
+	save_item(NAME(m_loop2_prev_lives));
 }
 
 void vfive_state::machine_reset()
@@ -237,7 +260,7 @@ INPUT_PORTS_END
 void vfive_state::vfive_68k_mem(address_map &map)
 {
 	map(0x000000, 0x07ffff).rom();
-	map(0x100000, 0x103fff).ram();
+	map(0x100000, 0x103fff).ram().share(m_mainram); // shmupmame
 //  map(0x200000, 0x20ffff).noprw(); // Read at startup by broken ROM checksum code - see notes
 	map(0x200010, 0x200011).portr("IN1");
 	map(0x200014, 0x200015).portr("IN2");
@@ -334,8 +357,21 @@ ROM_START( vfive )
 	ROM_LOAD( "tp027_03.bin", 0x100000, 0x100000, CRC(b1fc6362) SHA1(5e97e3cce31be57689d394a50178cda4d80cce5f) )
 ROM_END
 
+ROM_START( vfivel2 ) // shmupmame
+	ROM_REGION( 0x080000, "maincpu", 0 )            /* Main 68K code */
+	ROM_LOAD16_WORD_SWAP( "tp027_01.bin", 0x000000, 0x080000, CRC(731d50f4) SHA1(794255d0a809cda9170f5bac473df9d7f0efdac8) )
+
+	/* Secondary CPU is a Toaplan marked chip, (TS-007-Spy  TOA PLAN) */
+	/* It's a NEC V25 (PLCC94) (encrypted program uploaded by main CPU) */
+
+	ROM_REGION( 0x200000, "gp9001", 0 )
+	ROM_LOAD( "tp027_02.bin", 0x000000, 0x100000, CRC(877b45e8) SHA1(b3ed8d8dbbe51a1919afc55d619d2b6771971493) )
+	ROM_LOAD( "tp027_03.bin", 0x100000, 0x100000, CRC(b1fc6362) SHA1(5e97e3cce31be57689d394a50178cda4d80cce5f) )
+ROM_END
+
 } // anonymous namespace
 
 GAME( 1992, grindstm,    0,        vfive,      grindstm,   vfive_state, empty_init,      ROT270, "Toaplan", "Grind Stormer",             MACHINE_SUPPORTS_SAVE )
 GAME( 1992, grindstma,   grindstm, vfive,      grindstma,  vfive_state, empty_init,      ROT270, "Toaplan", "Grind Stormer (older set)", MACHINE_SUPPORTS_SAVE )
 GAME( 1993, vfive,       grindstm, vfive,      vfive,      vfive_state, empty_init,      ROT270, "Toaplan", "V-Five (Japan)",            MACHINE_SUPPORTS_SAVE )
+GAME( 1993, vfivel2,     vfive,    vfive,      vfive,      vfive_state, init_vfivel2,    ROT270, "hack (shmupmame)", "V-Five (Japan) (Loop2 start, shmupmame)", MACHINE_SUPPORTS_SAVE )

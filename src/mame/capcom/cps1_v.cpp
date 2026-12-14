@@ -461,6 +461,7 @@ The games seem to use them to mark platforms, kill zones and no-go areas.
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 #include "cps1.h"
 
 #define VERBOSE 0
@@ -2532,6 +2533,7 @@ void cps_state::cps1_update_transmasks()
 
 void cps_state::video_start()
 {
+	shmup_bypass::set_available(m_delag); // shmupmame
 	MACHINE_RESET_CALL_MEMBER(cps);
 
 	// Put in some const
@@ -3000,6 +3002,10 @@ void cps_state::render_layers(screen_device &screen, bitmap_ind16 &bitmap, const
 
 uint32_t cps_state::screen_update_cps1(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
+	// shmupmame
+	if (m_delag_cps1 && m_delag && shmup_bypass::on())
+		memcpy(m_buffered_obj.get(), m_obj, m_obj_size);
+
 	const uint16_t videocontrol = m_cps_a_regs[CPS1_VIDEOCONTROL];
 
 	flip_screen_set(BIT(videocontrol, 15));

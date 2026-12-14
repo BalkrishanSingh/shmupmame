@@ -67,6 +67,16 @@ protected:
 	void pgm_base_mem(address_map &map) ATTR_COLD;
 	void pgm_mem(address_map &map) ATTR_COLD;
 
+	bool m_doj_loop2 = false;
+	bool m_ket_ura_loop2 = false;
+	bool m_ket_omote_loop2 = false;
+	bool m_hack_loop2_set = false;
+	bool m_hack_shot_set = false;
+	int m_hack_last_lives = 0;
+	int m_hack_last_lives_p2 = 0;
+	int m_hack_counter = 0;
+	int m_hack_counter2 = 0;
+
 private:
 	// memory pointers
 	required_shared_ptr<u8>  m_z80_mainram;

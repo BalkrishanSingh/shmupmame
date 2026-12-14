@@ -33,6 +33,32 @@ local function initialize_button(settings)
 	return nil
 end
 
+-- shmupmame: games without saved autofire settings get this default:
+-- hold left Shift for player 1 button 1 at 15 Hz (2 frames on, 2 off at 60 fps)
+local default_autofire = { type = 'P1_BUTTON1', key = 'KEYCODE_LSHIFT', on_frames = 2, off_frames = 2 }
+
+local function default_buttons()
+	local ioport = manager.machine.ioport
+	local wanted = ioport:token_to_input_type(default_autofire.type)
+	for tag, port in pairs(ioport.ports) do
+		for name, field in pairs(port.fields) do
+			if field.type == wanted and field.player == 0 then
+				local button = initialize_button({
+					port = tag,
+					mask = field.mask,
+					type = default_autofire.type,
+					key = default_autofire.key,
+					on_frames = default_autofire.on_frames,
+					off_frames = default_autofire.off_frames })
+				if button and button.button then
+					return { button }
+				end
+			end
+		end
+	end
+	return {}
+end
+
 local function serialize_settings(button_list)
 	local settings = {}
 	for index, button in ipairs(button_list) do
@@ -53,9 +79,12 @@ function lib:load_settings()
 	local buttons = {}
 	local json = require('json')
 	local filename = get_settings_path() .. '/' .. get_settings_filename()
+	-- shmupmame: remember the default so an unchanged default is not saved per game
+	local defaults = default_buttons()
+	lib.default_json = (#defaults > 0) and json.stringify(serialize_settings(defaults)) or nil
 	local file = io.open(filename, 'r')
 	if not file then
-		return buttons
+		return defaults
 	end
 	local loaded_settings = json.parse(file:read('a'))
 	file:close()
@@ -80,15 +109,16 @@ function lib:save_settings(buttons)
 		return
 	end
 	local filename = path .. '/' .. get_settings_filename()
-	if #buttons == 0 then
+	local json = require('json')
+	local settings = serialize_settings(buttons)
+	-- shmupmame: the unchanged default is not saved; removing it saves an empty list so it stays off for that game
+	if (#buttons == 0 and not lib.default_json) or (lib.default_json and json.stringify(settings) == lib.default_json) then
 		os.remove(filename)
 		return
 	elseif not attr then
 		lfs.mkdir(path)
 	end
-	local json = require('json')
-	local settings = serialize_settings(buttons)
-	local data = json.stringify(settings, {indent = true})
+	local data = (#buttons == 0) and '[]' or json.stringify(settings, {indent = true})
 	local file = io.open(filename, 'w')
 	if not file then
 		emu.print_error(string.format('Error saving autofire settings: error opening file "%s" for writing', filename))

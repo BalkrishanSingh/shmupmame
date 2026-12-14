@@ -1,0 +1,6 @@
+To disable/change the CRT effect: 
+
+edit ini/mame.ini
+
+and change line 310 to:
+glsl_shader_mame0         none

@@ -49,3 +49,12 @@ regtests/chdman/temp
 regtests/jedutil/output
 /CMakeLists.txt
 /samples
+
+# ShmupMAME 6.0 assets
+!/ctrlr/
+!/glsl/
+!/ini/
+!/roms/
+!/ui/
+!/disabling_crt_effect.txt
+!/readme_shmupmame_6.0.txt

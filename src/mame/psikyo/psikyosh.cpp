@@ -339,8 +339,10 @@ ROM Usage
 
 #include "emu.h"
 #include "psikyosh.h"
+#include "runahead.h" // shmupmame
 
 #include "machine/eepromser.h"
+#include "endianness.h"
 #include "machine/watchdog.h"
 #include "sound/ymopl.h"
 
@@ -366,7 +368,20 @@ void psikyosh_state::eeprom_w(u8 data)
 
 INTERRUPT_GEN_MEMBER(psikyosh_state::interrupt)
 {
+	if (shmup_bypass::on()) // shmupmame
+		return;
 	device.execute().set_input_line(4, ASSERT_LINE);
+}
+
+// shmupmame
+TIMER_DEVICE_CALLBACK_MEMBER(psikyosh_state::delag_irq_scanline)
+{
+	if (!shmup_bypass::on())
+		return;
+	const int vblank_line = m_screen->visible_area().bottom() + 1;
+	const int irq_line = (vblank_line - PSH_DELAG_IRQ_LEAD + m_screen->height()) % m_screen->height();
+	if (param == irq_line)
+		m_maincpu->set_input_line(4, ASSERT_LINE);
 }
 
 // VBL handler writes 0x00 on entry, 0xc0 on exit
@@ -852,6 +867,7 @@ void psikyosh_state::psikyo3v1(machine_config &config)
 	SH7604(config, m_maincpu, MASTER_CLOCK/2);
 	m_maincpu->set_addrmap(AS_PROGRAM, &psikyosh_state::ps3v1_map);
 	m_maincpu->set_vblank_int("screen", FUNC(psikyosh_state::interrupt));
+	TIMER(config, "delag_irq").configure_scanline(FUNC(psikyosh_state::delag_irq_scanline), "screen", 0, 1); // shmupmame
 
 	WATCHDOG_TIMER(config, "watchdog");
 
@@ -981,6 +997,28 @@ ROM_START( s1945ii )
 	ROM_LOAD( "eeprom-s1945ii.bin", 0x0000, 0x0100, CRC(7ac38846) SHA1(c5f4b05a94211f3c96b8c472adbe634f2e77d753) )
 ROM_END
 
+ROM_START( s1945iil2 ) // shmupmame
+	ROM_REGION( 0x200000, "maincpu", ROMREGION_ERASE00 ) /* Code */
+	ROM_LOAD32_WORD_SWAP( "2_prog_l.u18", 0x000002, 0x080000, CRC(20a911b8) SHA1(82ba7b93bd621fc45a4dc2722752077b59a0a233) )
+	ROM_LOAD32_WORD_SWAP( "1_prog_h.u17", 0x000000, 0x080000, CRC(4c0fe85e) SHA1(74f810a1c3e9d629c8b190f68d73ce07b11f77b7) )
+
+	ROM_REGION( 0x2000000, "gfx", 0 )  /* Tiles */
+	ROM_LOAD32_WORD( "0l.u4",    0x0000000, 0x400000, CRC(bfacf98d) SHA1(19954f12881e6e95e808bd1f2c2f5a425786727f) )
+	ROM_LOAD32_WORD( "0h.u13",   0x0000002, 0x400000, CRC(1266f67c) SHA1(cf93423a827aa92aa54afbbecf8509d2590edc9b) )
+	ROM_LOAD32_WORD( "1l.u3",    0x0800000, 0x400000, CRC(2d3332c9) SHA1(f2e54100a48061bfd589e8765f59ca051176a38b) )
+	ROM_LOAD32_WORD( "1h.u12",   0x0800002, 0x400000, CRC(27b32c3e) SHA1(17a80b3c919d8a282169c019ede8a22d2079c018) )
+	ROM_LOAD32_WORD( "2l.u2",    0x1000000, 0x400000, CRC(91ba6d23) SHA1(fd016a90204b2de43bb709971f7cd891f839de1a) )
+	ROM_LOAD32_WORD( "2h.u20",   0x1000002, 0x400000, CRC(fabf4334) SHA1(f8ec43e083b674700f532575f0d067bd49c5aaf7) )
+	ROM_LOAD32_WORD( "3l.u1",    0x1800000, 0x400000, CRC(a6c3704e) SHA1(cb9881e4235cc8e4bcca4c6ccbd8d8d8634e3624) )
+	ROM_LOAD32_WORD( "3h.u19",   0x1800002, 0x400000, CRC(4cd3ca70) SHA1(5b0a6ea4fe0e821cebe6e840596f648e24dded51) )
+
+	ROM_REGION( 0x400000, "ymf", 0 ) /* Samples */
+	ROM_LOAD( "sound.u32", 0x000000, 0x400000, CRC(ba680ca7) SHA1(b645896e297aad426784aa656bff738e1b33c2a2) )
+
+	ROM_REGION( 0x100, "eeprom", 0 )
+	ROM_LOAD( "eeprom-s1945ii.bin", 0x0000, 0x0100, CRC(7ac38846) SHA1(c5f4b05a94211f3c96b8c472adbe634f2e77d753) )
+ROM_END
+
 ROM_START( daraku )
 	/* main program */
 	ROM_REGION( 0x200000, "maincpu", 0 )
@@ -1084,6 +1122,29 @@ ROM_START( gunbird2 ) /* Internal date string shows Oct 07 16:05 */
 	ROM_LOAD( "eeprom-gunbird2.bin", 0x0000, 0x0100, CRC(7ac38846) SHA1(c5f4b05a94211f3c96b8c472adbe634f2e77d753) )
 ROM_END
 
+ROM_START( gunbird2l2 ) // shmupmame
+	ROM_REGION( 0x180000, "maincpu", 0 )
+	ROM_LOAD32_WORD_SWAP( "2_prog_l.u16", 0x000002, 0x080000, CRC(76f934f0) SHA1(cf197796d66f15639a6b3d5311c18da33cefd06b) )
+	ROM_LOAD32_WORD_SWAP( "1_prog_h.u17", 0x000000, 0x080000, CRC(7328d8bf) SHA1(c640de1ab5b32400b2d77e0dc6e3ee0f78ab7803) )
+	ROM_LOAD16_WORD_SWAP( "3_pdata.u1",   0x100000, 0x080000, CRC(a5b697e6) SHA1(947f124fa585c2cf77c6571af7559bd652897b89) )
+
+	ROM_REGION( 0x3800000, "gfx", 0 )
+	ROM_LOAD32_WORD( "0l.u3",  0x0000000, 0x800000, CRC(5c826bc8) SHA1(74fb6b242b4c5fe5365cfcc3029ed6da4cf3a621) )
+	ROM_LOAD32_WORD( "0h.u10", 0x0000002, 0x800000, CRC(3df0cb6c) SHA1(271d276fa0f63d84e458223316a9517865fc2255) )
+	ROM_LOAD32_WORD( "1l.u4",  0x1000000, 0x800000, CRC(1558358d) SHA1(e3b9c3da4e9b29ffa9568b57d14fe2b600aead68) )
+	ROM_LOAD32_WORD( "1h.u11", 0x1000002, 0x800000, CRC(4ee0103b) SHA1(29bbe0162dda39919fcd188ea4a6b7b5f20366ff) )
+	ROM_LOAD32_WORD( "2l.u5",  0x2000000, 0x800000, CRC(e1c7a7b8) SHA1(b5f6e5d53e21928197773df7dde0e7c83f4082af) )
+	ROM_LOAD32_WORD( "2h.u12", 0x2000002, 0x800000, CRC(bc8a41df) SHA1(90460b11eea778f17cf8be67430e2ab149680686) )
+	ROM_LOAD32_WORD( "3l.u6",  0x3000000, 0x400000, CRC(0229d37f) SHA1(f9d98d1d2dda2d552b2a46c76b4c7fc84b1aa4c6) )
+	ROM_LOAD32_WORD( "3h.u13", 0x3000002, 0x400000, CRC(f41bbf2b) SHA1(b705274e392541e2f513a4ae4bae543c03be0913) )
+
+	ROM_REGION( 0x400000, "ymf", 0 ) /* Samples */
+	ROM_LOAD( "sound.u9", 0x000000, 0x400000, CRC(f19796ab) SHA1(b978f0550ebd675e8ce9d9edcfcc3f6214e49e8b) )
+
+	ROM_REGION( 0x100, "eeprom", 0 )
+	ROM_LOAD( "eeprom-gunbird2.bin", 0x0000, 0x0100, CRC(7ac38846) SHA1(c5f4b05a94211f3c96b8c472adbe634f2e77d753) )
+ROM_END
+
 /*
 This Program & Data ROM set came from a PCB in Korea.
 
@@ -1123,6 +1184,29 @@ ROM_START( gunbird2a ) /* Internal date string shows Oct 08 17:02 - No specific 
 ROM_END
 
 ROM_START( s1945iii )
+	ROM_REGION( 0x180000, "maincpu", 0 )
+	ROM_LOAD32_WORD_SWAP( "2_progl.u16", 0x000002, 0x080000, CRC(5d5d385f) SHA1(67b3bcabd71cf084bcea7a59939281a8d6257059) )
+	ROM_LOAD32_WORD_SWAP( "1_progh.u17", 0x000000, 0x080000, CRC(1b8a5a18) SHA1(718a176bd48e16f964fcb07c568b5227cfc0515f) )
+	ROM_LOAD16_WORD_SWAP( "3_data.u1",   0x100000, 0x080000, CRC(8ff5f7d3) SHA1(420a3d7f2d5ab6a56789d36b418431f12f5f73f5) )
+
+	ROM_REGION( 0x3800000, "gfx", 0 )
+	ROM_LOAD32_WORD( "0l.u3",  0x0000000, 0x800000, CRC(70a0d52c) SHA1(c9d9534da59123b577dc22020273b94ccdeeb67d) )
+	ROM_LOAD32_WORD( "0h.u10", 0x0000002, 0x800000, CRC(4dcd22b4) SHA1(2df7a7d08df17d2a62d574fccc8ba40aaae21a13) )
+	ROM_LOAD32_WORD( "1l.u4",  0x1000000, 0x800000, CRC(de1042ff) SHA1(468f6dfd5c1f2084c573b6851e314ff2826dc350) )
+	ROM_LOAD32_WORD( "1h.u11", 0x1000002, 0x800000, CRC(b51a4430) SHA1(b51117591b0e351e922f9a6a7930e8b50237e54e) )
+	ROM_LOAD32_WORD( "2l.u5",  0x2000000, 0x800000, CRC(23b02dca) SHA1(0249dceca02b312301a917d98fac481b6a0a9122) )
+	ROM_LOAD32_WORD( "2h.u12", 0x2000002, 0x800000, CRC(9933ab04) SHA1(710e6b20e111c1898666b4466554d039309883cc) )
+	ROM_LOAD32_WORD( "3l.u6",  0x3000000, 0x400000, CRC(f693438c) SHA1(d70e25a3f56aae6575c696d9b7b6d7a9d04f0104) )
+	ROM_LOAD32_WORD( "3h.u13", 0x3000002, 0x400000, CRC(2d0c334f) SHA1(74d94abb34484c7b79dbb989645f53124e53e3b7) )
+
+	ROM_REGION( 0x400000, "ymf", 0 ) /* Samples */
+	ROM_LOAD( "sound.u9", 0x000000, 0x400000, CRC(c5374beb) SHA1(d13e12cbd249246d953c45bb3bfa576a0ec75595) )
+
+	ROM_REGION( 0x100, "eeprom", 0 )
+	ROM_LOAD( "eeprom-s1945iii.bin", 0x0000, 0x0100, CRC(b39f3604) SHA1(d7c66210598096fcafb20adac2f0b293755f4926) )
+ROM_END
+
+ROM_START( s1945iiil2 ) // shmupmame
 	ROM_REGION( 0x180000, "maincpu", 0 )
 	ROM_LOAD32_WORD_SWAP( "2_progl.u16", 0x000002, 0x080000, CRC(5d5d385f) SHA1(67b3bcabd71cf084bcea7a59939281a8d6257059) )
 	ROM_LOAD32_WORD_SWAP( "1_progh.u17", 0x000000, 0x080000, CRC(1b8a5a18) SHA1(718a176bd48e16f964fcb07c568b5227cfc0515f) )
@@ -1202,6 +1286,40 @@ ROM_END
 /* PS5v2 */
 
 ROM_START( dragnblz )
+	ROM_REGION( 0x180000, "maincpu", ROMREGION_ERASE00 )
+	ROM_LOAD32_WORD_SWAP( "2prog_h.u21",   0x000000, 0x080000, CRC(fc5eade8) SHA1(e5d05543641e4a3900b0d42e0d5f75734683d635) )
+	ROM_LOAD32_WORD_SWAP( "1prog_l.u22",   0x000002, 0x080000, CRC(95d6fd02) SHA1(2b2830e7fa66cbd13666191762bfddc40571caec) )
+
+	ROM_REGION( 0x2c00000, "gfx", ROMREGION_ERASE00 )  /* Sprites */
+	ROM_LOAD32_WORD( "1l.u4",  0x0400000, 0x200000, CRC(c2eb565c) SHA1(07e41b36cc03a87f28d091754fdb0d1a7316a532) )
+	ROM_LOAD32_WORD( "1h.u12", 0x0400002, 0x200000, CRC(23cb46b7) SHA1(005b7cc40eea103688a64a72c219c7535970dbfb) )
+	ROM_LOAD32_WORD( "2l.u5",  0x0800000, 0x200000, CRC(bc256aea) SHA1(1f1d678e8a63513a95f296b8a07d2ea485d1e53f) )
+	ROM_LOAD32_WORD( "2h.u13", 0x0800002, 0x200000, CRC(b75f59ec) SHA1(a6cde94bc972e46e54c962fde49fc2174b312882) )
+	ROM_LOAD32_WORD( "3l.u6",  0x0c00000, 0x200000, CRC(4284f008) SHA1(610b13304043411b3088fd4299b3cb0a4d8b0cc2) )
+	ROM_LOAD32_WORD( "3h.u14", 0x0c00002, 0x200000, CRC(abe5cbbf) SHA1(c2fb1d8ea8772572c08b36496cf9fc5b91cf848b) )
+	ROM_LOAD32_WORD( "4l.u7",  0x1000000, 0x200000, CRC(c9fcf2e5) SHA1(7cecdf3406da11289b54aaf58d12883ddfdc5e6b) )
+	ROM_LOAD32_WORD( "4h.u15", 0x1000002, 0x200000, CRC(0ab0a12a) SHA1(1b29b6dc79e69edb56634517365d0ee8e6ea78ae) )
+	ROM_LOAD32_WORD( "5l.u8",  0x1400000, 0x200000, CRC(68d03ccf) SHA1(d2bf6da5fa6e346b05872ed9616ffe51c3768f50) )
+	ROM_LOAD32_WORD( "5h.u16", 0x1400002, 0x200000, CRC(5450fbca) SHA1(7a804263549cea951782a67855e69cb8cb417e98) )
+	ROM_LOAD32_WORD( "6l.u1",  0x1800000, 0x200000, CRC(8b52c90b) SHA1(e1067ef252870787e46c62015e5778b4e641e68d) )
+	ROM_LOAD32_WORD( "6h.u2",  0x1800002, 0x200000, CRC(7362f929) SHA1(9ced06202e3f104d30377aeef489021d26e87f73) )
+	ROM_LOAD32_WORD( "7l.u19", 0x1c00000, 0x200000, CRC(b4f4d86e) SHA1(2ad786c5626c98e6943ae05688a1b66307ceac84) )
+	ROM_LOAD32_WORD( "7h.u20", 0x1c00002, 0x200000, CRC(44b7b9cc) SHA1(3f8122b62ea1183d9fb3aad32d0e47bd32244f87) )
+	ROM_LOAD32_WORD( "8l.u28", 0x2000000, 0x200000, CRC(cd079f89) SHA1(49c46eb36bc0458428a7fad3fe622f5ed974073b) )
+	ROM_LOAD32_WORD( "8h.u29", 0x2000002, 0x200000, CRC(3edb508a) SHA1(72b07fb34a94cc127de02070604b1ff31f3d46c7) )
+	ROM_LOAD32_WORD( "9l.u41", 0x2400000, 0x200000, CRC(0b53cd78) SHA1(e2071d9fe6c7be4e289b491587ab431c164e59da) )
+	ROM_LOAD32_WORD( "9h.u42", 0x2400002, 0x200000, CRC(bc61998a) SHA1(75dbefe712104c64576196c27c25dbed59ae3923) )
+	ROM_LOAD32_WORD( "10l.u58",0x2800000, 0x200000, CRC(a3f5c7f8) SHA1(d17478ca3e7ef46270f350ffa35d43acb05b1185) )
+	ROM_LOAD32_WORD( "10h.u59",0x2800002, 0x200000, CRC(30e304c4) SHA1(1d866276bfe7f7524306a880d225aaf11ac2e5dd) )
+
+	ROM_REGION( 0x400000, "ymf", 0 ) /* Samples */
+	ROM_LOAD( "snd0.u52", 0x000000, 0x200000, CRC(7fd1b225) SHA1(6aa61021ada51393bbb34fd1aea00b8feccc8197) )
+
+	ROM_REGION( 0x100, "eeprom", 0 )
+	ROM_LOAD16_WORD_SWAP( "eeprom-dragnblz.u44", 0x0000, 0x0100, CRC(46e85da9) SHA1(673cf974fd23a20e6bfa7b2b234206d550011f54) )
+ROM_END
+
+ROM_START( dragnblzl2 ) // shmupmame
 	ROM_REGION( 0x180000, "maincpu", ROMREGION_ERASE00 )
 	ROM_LOAD32_WORD_SWAP( "2prog_h.u21",   0x000000, 0x080000, CRC(fc5eade8) SHA1(e5d05543641e4a3900b0d42e0d5f75734683d635) )
 	ROM_LOAD32_WORD_SWAP( "1prog_l.u22",   0x000002, 0x080000, CRC(95d6fd02) SHA1(2b2830e7fa66cbd13666191762bfddc40571caec) )
@@ -1382,6 +1500,62 @@ void psikyosh_state::init_ps3()
 	m_maincpu->sh2drc_add_fastram(0x06000000, 0x060fffff, 0, &m_ram[0]);
 }
 
+// shmupmame
+static const psikyosh_state::loop2_config s1945ii_loop2  = { 0x0c674, 8, { 0x103c1, 0x1045d }, { 0x103e7, 0x10483 }, 4 };
+static const psikyosh_state::loop2_config s1945iii_loop2 = { 0x67b2e, 8, { 0x7271d, 0x72a09 }, { 0x72755, 0x72a41 }, 3 };
+static const psikyosh_state::loop2_config dragnblz_loop2 = { 0x669c2, 7, { 0x70f31, 0x71239 }, { 0x70f69, 0x71271 }, 2 };
+static const psikyosh_state::loop2_config gunbird2_loop2 = { 0x4c8c0, 7, { 0x5502d, 0x550dd }, { 0x5505b, 0x5510b }, 3 };
+
+void psikyosh_state::loop2_init(const loop2_config &cfg)
+{
+	m_loop2 = &cfg;
+	save_item(NAME(m_loop2_prev_lives));
+}
+
+void psikyosh_state::init_s1945iil2()
+{
+	init_ps3();
+	loop2_init(s1945ii_loop2);
+}
+
+void psikyosh_state::init_s1945iiil2()
+{
+	init_ps5();
+	loop2_init(s1945iii_loop2);
+}
+
+void psikyosh_state::init_dragnblzl2()
+{
+	init_ps5();
+	loop2_init(dragnblz_loop2);
+}
+
+void psikyosh_state::init_gunbird2l2()
+{
+	init_ps5();
+	loop2_init(gunbird2_loop2);
+}
+
+void psikyosh_state::loop2_check()
+{
+	auto ram = util::big_endian_cast<u8>(m_ram.target());
+	const u8 stage = ram[m_loop2->stage], loop = ram[m_loop2->stage + 1];
+
+	for (int p = 0; p < 2; p++)
+	{
+		const u8 lives = ram[m_loop2->lives[p]];
+		// a new game: lives go 0 -> 1..9 while still on loop 1 stage 1 (not on continues, not at boot)
+		if (m_loop2_prev_lives[p] == 0 && lives >= 1 && lives <= 9 && stage == 0 && loop == 0)
+		{
+			ram[m_loop2->stage] = m_loop2->loop2_stage; // loop 2, stage 1
+			ram[m_loop2->stage + 1] = 1;  // loop counter
+			for (int q = 0; q < 2; q++)   // shot power as it would be after loop 1
+				ram[m_loop2->power[q]] = m_loop2->max_power;
+		}
+		m_loop2_prev_lives[p] = lives;
+	}
+}
+
 void psikyosh_state::init_ps5()
 {
 	m_maincpu->sh2drc_set_options(SH2DRC_FASTEST_OPTIONS);
@@ -1403,19 +1577,23 @@ void psikyosh_state::init_s1945iiibl()
 GAME( 1997, soldivid,   0,        psikyo3v1,       soldivid,  psikyosh_state, init_ps3,        ROT0,   "Psikyo",  "Sol Divide: Sword Of Darkness",                                        MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1997, soldividk,  soldivid, psikyo3v1,       soldividk, psikyosh_state, init_ps3,        ROT0,   "Psikyo",  "Sol Divide: Sword Of Darkness (Korea)",                                MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1997, s1945ii,    0,        psikyo3v1,       s1945ii,   psikyosh_state, init_ps3,        ROT270, "Psikyo",  "Strikers 1945 II",                                                     MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
+GAME( 1997, s1945iil2,  s1945ii,  psikyo3v1,       s1945ii,   psikyosh_state, init_s1945iil2,  ROT270, "hack (shmupmame)", "Strikers 1945 II (Loop2 start, shmupmame)",                       MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1998, daraku,     0,        psikyo3v1,       daraku,    psikyosh_state, init_ps3,        ROT0,   "Psikyo",  "The Fallen Angels (World) / Daraku Tenshi: The Fallen Angels (Japan)", MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1998, sbomber,    0,        psikyo3v1,       sbomber,   psikyosh_state, init_ps3,        ROT270, "Psikyo",  "Space Bomber (ver. B)",                                                MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1998, sbombera,   sbomber,  psikyo3v1,       sbomber,   psikyosh_state, init_ps3,        ROT270, "Psikyo",  "Space Bomber",                                                         MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 
 /* ps5 */
 GAME( 1998, gunbird2,   0,        psikyo5,         gunbird2,  psikyosh_state, init_ps5,        ROT270, "Psikyo",  "Gunbird 2 (set 1)",                                                    MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
+GAME( 1998, gunbird2l2, gunbird2, psikyo5,         gunbird2,  psikyosh_state, init_gunbird2l2, ROT270, "hack (shmupmame)", "Gunbird 2 (Loop2 start, shmupmame)",                                MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1998, gunbird2a,  gunbird2, psikyo5,         gunbird2,  psikyosh_state, init_ps5,        ROT270, "Psikyo",  "Gunbird 2 (set 2)",                                                    MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1999, s1945iii,   0,        psikyo5,         s1945iii,  psikyosh_state, init_ps5,        ROT270, "Psikyo",  "Strikers 1945 III (World) / Strikers 1999 (Japan)",                    MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
+GAME( 1999, s1945iiil2, s1945iii, psikyo5,         s1945iii,  psikyosh_state, init_s1945iiil2, ROT270, "hack (shmupmame)", "Strikers 1945 III (Loop2 start, shmupmame)",                    MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 1999, s1945iiibl, s1945iii, s1945iiibl,      s1945iii,  psikyosh_state, init_s1945iiibl, ROT270, "bootleg", "Strikers 1945 III (World) / Strikers 1999 (Japan) (bootleg, set 1)",   MACHINE_NOT_WORKING | MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE ) // sprites don't show up if MAME is started without debugger active
 GAME( 1999, s1945iiibla,s1945iii, s1945iiibla,     s1945iii,  psikyosh_state, init_s1945iiibl, ROT270, "bootleg", "Strikers 1945 III (World) / Strikers 1999 (Japan) (bootleg, set 2)",   MACHINE_NOT_WORKING | MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE ) // sprites don't show up if MAME is started without debugger active
 
 /* ps5v2 */
 GAME( 2000, dragnblz,   0,        psikyo5,         dragnblz,  psikyosh_state, init_ps5,        ROT270, "Psikyo",  "Dragon Blaze",                                                         MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
+GAME( 2000, dragnblzl2, dragnblz, psikyo5,         dragnblz,  psikyosh_state, init_dragnblzl2, ROT270, "hack (shmupmame)", "Dragon Blaze (Loop2 start, shmupmame)",                             MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 2000, tgm2,       0,        psikyo5_240,     tgm2,      psikyosh_state, init_ps5,        ROT0,   "Arika",   "Tetris: The Absolute - The Grand Master 2",                            MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 2000, tgm2p,      tgm2,     psikyo5_240,     tgm2,      psikyosh_state, init_ps5,        ROT0,   "Arika",   "Tetris: The Absolute - The Grand Master 2 Plus",                       MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )
 GAME( 2001, gnbarich,   0,        psikyo5,         gnbarich,  psikyosh_state, init_ps5,        ROT270, "Psikyo",  "Gunbarich",                                                            MACHINE_NO_COCKTAIL | MACHINE_SUPPORTS_SAVE )

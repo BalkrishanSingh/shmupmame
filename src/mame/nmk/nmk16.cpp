@@ -670,12 +670,13 @@ void nmk16_state::mustang_map(address_map &map)
 	map(0x08000e, 0x08000f).nopw();
 	map(0x080015, 0x080015).w(FUNC(nmk16_state::flipscreen_w));
 	map(0x080016, 0x080017).w(FUNC(nmk16_state::nmk004_x0016_w));    // frame number?
+	map(0x080019, 0x080019).w(FUNC(nmk16_state::mustang_bgbank_w));
 	map(0x08001f, 0x08001f).w(m_nmk004, FUNC(nmk004_device::write));
 	map(0x088000, 0x0887ff).ram().w(m_palette, FUNC(palette_device::write16)).share("palette");
-	map(0x08c000, 0x08c001).w(FUNC(nmk16_state::mustang_scroll_w));
-	map(0x08c002, 0x08c087).nopw();    // ??
+	map(0x08c000, 0x08c001).mirror(0x3ffe).w(FUNC(nmk16_state::mustang_scroll_w)); // no address lines below A14 are decoded
 	map(0x090000, 0x093fff).ram().w(FUNC(nmk16_state::bgvideoram_w<0>)).share(m_bgvideoram[0]);
-	map(0x09c000, 0x09c7ff).ram().w(FUNC(nmk16_state::txvideoram_w)).share(m_txvideoram);
+	map(0x09c000, 0x09c7ff).mirror(0x3000).ram().w(FUNC(nmk16_state::txvideoram_w)).share(m_txvideoram); // 2 x 6116 with A10 = CPU A11: 4 KB, mirrored to 0x09ffff
+	map(0x09c800, 0x09cfff).mirror(0x3000).ram();
 	map(0x0f0000, 0x0fffff).ram().w(FUNC(nmk16_state::mainram_strange_w)).share(m_mainram);
 }
 
@@ -710,7 +711,7 @@ void nmk16_state::mustangb3_map(address_map &map)
 	map(0x080016, 0x080017).noprw();
 	map(0x08001f, 0x08001f).w(m_soundlatch, FUNC(generic_latch_8_device::write));
 	map(0x088000, 0x0887ff).ram().w(m_palette, FUNC(palette_device::write16)).share("palette");
-	map(0x08c000, 0x08c001).w(FUNC(nmk16_state::mustang_scroll_w));
+	map(0x08c000, 0x08c001).w(FUNC(nmk16_state::mustangb3_scroll_w));
 	map(0x08c002, 0x08c087).nopw();
 	map(0x090000, 0x093fff).ram().w(FUNC(nmk16_state::bgvideoram_w<0>)).share(m_bgvideoram[0]);
 	map(0x09c000, 0x09c7ff).ram().w(FUNC(nmk16_state::txvideoram_w)).share(m_txvideoram);
@@ -1088,10 +1089,10 @@ void nmk16_state::macross2_map(address_map &map)
 	map(0x10000f, 0x10000f).r("soundlatch2", FUNC(generic_latch_8_device::read));    // from Z80
 	map(0x100015, 0x100015).w(FUNC(nmk16_state::flipscreen_w));
 	map(0x100016, 0x100017).w(FUNC(nmk16_state::macross2_sound_reset_w));   // Z80 reset
-	map(0x100019, 0x100019).w(FUNC(nmk16_state::tilebank_w));
+	map(0x100019, 0x100019).w(FUNC(nmk16_state::macross2_tilebank_w));      // D0-D1 BG ROM bank, D2-D3 BG RAM page
 	map(0x10001f, 0x10001f).w(m_soundlatch, FUNC(generic_latch_8_device::write)); // to Z80
 	map(0x120000, 0x1207ff).ram().w(m_palette, FUNC(palette_device::write16)).share("palette");
-	map(0x130000, 0x130007).ram().w(FUNC(nmk16_state::scroll_w<0>)).umask16(0x00ff);
+	map(0x130000, 0x130007).ram().w(FUNC(nmk16_state::macross2_scroll_w)).umask16(0x00ff);
 	map(0x140000, 0x14ffff).ram().w(FUNC(nmk16_state::bgvideoram_w<0>)).share(m_bgvideoram[0]);
 	map(0x170000, 0x170fff).mirror(0x1000).ram().w(FUNC(nmk16_state::txvideoram_w)).share(m_txvideoram);
 	map(0x1f0000, 0x1fffff).ram().share(m_mainram);
@@ -1106,6 +1107,9 @@ void nmk16_state::tdragon2_map(address_map &map)
 void nmk16_state::tdragon3h_map(address_map &map)
 { // bootleg has these 2 swapped
 	tdragon2_map(map);
+	// own PCB, not covered by the tdragon2 schematic: keep the page from the scroll register
+	map(0x100019, 0x100019).w(FUNC(nmk16_state::tilebank_w));
+	map(0x130000, 0x130007).w(FUNC(nmk16_state::scroll_w<0>)).umask16(0x00ff); // write handler only: the RAM is already mapped
 	map(0x10000e, 0x10000f).portr("DSW2");
 	map(0x10000b, 0x10000b).r("soundlatch2", FUNC(generic_latch_8_device::read));    // from Z80
 }
@@ -5448,7 +5452,7 @@ void nmk16_state::macross2(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &nmk16_state::macross2_map);
 	set_interrupt_timing(config);
 
-	Z80(config, m_audiocpu, 4000000); // Z8400B PS 4 MHz ?
+	Z80(config, m_audiocpu, XTAL(12'000'000) / 2); // Z8400B PS; 12 MHz / 2 (U67A), the same node U48 divides by 4 for the YM2203
 	m_audiocpu->set_addrmap(AS_PROGRAM, &nmk16_state::macross2_sound_map);
 	m_audiocpu->set_addrmap(AS_IO, &nmk16_state::macross2_sound_io_map);
 
@@ -5494,7 +5498,7 @@ void nmk16_state::tdragon2(machine_config &config)
 	m_maincpu->set_addrmap(AS_PROGRAM, &nmk16_state::tdragon2_map);
 	set_interrupt_timing(config);
 
-	Z80(config, m_audiocpu, 4000000); // Z0840006PSC 4? MHz
+	Z80(config, m_audiocpu, XTAL(12'000'000) / 2); // Z0840006PSC; 12 MHz / 2 (U67A), the same node U48 divides by 4 for the YM2203
 	m_audiocpu->set_addrmap(AS_PROGRAM, &nmk16_state::macross2_sound_map);
 	m_audiocpu->set_addrmap(AS_IO, &nmk16_state::macross2_sound_io_map);
 
@@ -5543,7 +5547,8 @@ void nmk16_state::tdragon3h(machine_config &config)
 	// No YM2203 and only one OKI, the PCB has a space for the YM2203, populated by a 7474 and a 74367.
 	// It's been verified that by removing them and putting the YM2203 in its place, the game can make use of it.
 
-	// Z84C0006PEC 4? MHz
+	// Z84C0006PEC 4? MHz (own PCB: not covered by the tdragon2 schematic, so kept at the previous clock)
+	m_audiocpu->set_clock(4000000);
 	m_audiocpu->set_addrmap(AS_IO, &nmk16_state::tdragon3h_sound_io_map);
 
 	config.device_remove("ymsnd");

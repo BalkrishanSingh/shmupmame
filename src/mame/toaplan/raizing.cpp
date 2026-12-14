@@ -126,11 +126,34 @@ u32 raizing_base_state::screen_update_base(screen_device &screen, bitmap_ind16 &
 	return 0;
 }
 
+int delag_frame_count = 0;
+
 void raizing_base_state::screen_vblank(int state)
 {
 	// rising edge
 	if (state)
 	{
+		/*if (m_delag_bgaregga)
+		{
+
+			if (delag_frame_count >= 0)
+			{
+				delag_frame_count++;
+				if (delag_frame_count >= 3000)delag_frame_count = -1;
+			}
+			else
+			{
+				uint8_t p1 = ioport("IN1")->read() & 0x7f;
+				uint8_t p2 = ioport("IN2")->read() & 0x7f;
+				uint16_t prev_held = m_mainram[0x23];
+				uint16_t current = (p1 << 8) | p2;
+
+				m_mainram[0x1F] = current;
+				uint16_t newly_pressed = current & ~prev_held;
+				m_mainram[0x22] = newly_pressed;
+			}
+		}*/
+
 		m_vdp->screen_eof();
 	}
 }
@@ -177,7 +200,7 @@ void raizing_base_state::raizing_oki_reset()
 void raizing_base_state::common_mem(address_map &map, offs_t rom_limit)
 {
 	map(0x000000, rom_limit).rom();
-	map(0x100000, 0x10ffff).ram();
+	map(0x100000, 0x10ffff).ram().share("mainram");
 	map(0x218000, 0x21bfff).rw(FUNC(raizing_base_state::shared_ram_r), FUNC(raizing_base_state::shared_ram_w)).umask16(0x00ff);
 	map(0x21c020, 0x21c021).portr("IN1");
 	map(0x21c024, 0x21c025).portr("IN2");
@@ -818,7 +841,7 @@ void bgaregga_bootleg_state::bgareggabl(machine_config &config)
 void bgaregga_state::init_bgaregga()
 {
 	u8 *Z80 = memregion("audiocpu")->base();
-
+	m_delag_bgaregga = true;
 	m_audiobank->configure_entries(0, 8, Z80, 0x4000); // Test mode only, Mirror of First 128KB Areas?
 	m_audiobank->configure_entries(8, 8, Z80, 0x4000);
 	install_raizing_okibank(0);

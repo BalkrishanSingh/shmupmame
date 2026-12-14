@@ -203,6 +203,9 @@ TIMER_DEVICE_CALLBACK_MEMBER(gx400_state::gx400_interrupt)
 {
 	int const scanline = param;
 
+	if (scanline == 240 && m_g1_loop2)
+		gradius_loop2_check();
+
 	if (scanline == 240 && m_irq1_on && (m_screen->frame_number() & 1) == 0)
 		m_maincpu->set_input_line(1, ASSERT_LINE);
 
@@ -211,6 +214,66 @@ TIMER_DEVICE_CALLBACK_MEMBER(gx400_state::gx400_interrupt)
 
 	if (scanline == 120 && m_irq4_on)
 		m_maincpu->set_input_line(4, ASSERT_LINE);
+}
+
+// shmupmame
+void gx400_state::gradius_loop2_check()
+{
+	address_space &space = m_maincpu->space(AS_PROGRAM);
+	const uint8_t mode = space.read_byte(0x70001);
+	if (m_g1_prev_mode != 2 && mode == 2)
+	{
+		m_g1_timer = 10;
+		m_g1_given = 0;
+		m_g1_load_timer = 0;
+	}
+	m_g1_prev_mode = mode;
+	if (m_g1_timer > 0 && --m_g1_timer == 0 && mode == 2 && space.read_byte(0x702d7) == 0)
+	{
+		space.write_byte(0x702d7, 7);
+		if (space.read_byte(0x70021) != 0 && space.read_byte(0x70317) == 0)
+			space.write_byte(0x70317, 7);
+	}
+
+	const uint8_t ship = space.read_byte(0x70800);
+	const uint8_t player = space.read_byte(0x70020) & 1;
+	if (mode == 2 && m_g1_prev_ship == 0 && ship == 1 && !BIT(m_g1_given, player))
+	{
+		m_g1_given |= 1 << player;
+		m_g1_load_timer = 2;
+	}
+	m_g1_prev_ship = ship;
+	if (m_g1_load_timer > 0 && --m_g1_load_timer == 0 && mode == 2 && ship == 1)
+		gradius_loop2_loadout();
+}
+
+// one speed up and one option, as done by the power-up handlers (speed up at 014BC8, option at 014CDC)
+void gx400_state::gradius_loop2_loadout()
+{
+	address_space &space = m_maincpu->space(AS_PROGRAM);
+
+	// speed up: w@7080E += 0100 (0100 = base speed, 0600 = max)
+	const uint16_t speed = space.read_word(0x7080e);
+	if (speed < 0x500)
+		space.write_word(0x7080e, speed + 0x100);
+
+	// option (014DE6): take the first free slot of the option table (w@70330.., objects at 70840 + 18 * n),
+	// place it on the ship, then count it (b@700B4, also used by the rank)
+	for (int i = 0; i < 6; i++)
+	{
+		if (space.read_word(0x70330 + 2 * i) != 0)
+			continue;
+		const offs_t obj = 0x70840 + 0x18 * i;
+		space.write_word(0x70330 + 2 * i, i + 1);
+		space.write_word(obj + 0x0, 0x0100);
+		space.write_word(obj + 0x2, 0x0000);
+		space.write_word(obj + 0x4, space.read_word(0x70804));
+		space.write_word(obj + 0x6, 0x0000);
+		space.write_word(obj + 0x8, space.read_word(0x70808));
+		space.write_word(obj + 0xa, 0x0c4a);
+		space.write_byte(0x700b4, space.read_byte(0x700b4) + 1);
+		break;
+	}
 }
 
 
@@ -1784,6 +1847,21 @@ void gx400_state::machine_reset()
 {
 	gx400_base_state::machine_reset();
 	m_speech_offset = 0;
+	m_g1_prev_mode = 0;
+	m_g1_timer = 0;
+	m_g1_given = 0;
+	m_g1_prev_ship = 0;
+	m_g1_load_timer = 0;
+}
+
+void gx400_state::init_gradiusl2()
+{
+	m_g1_loop2 = true;
+	save_item(NAME(m_g1_prev_mode));
+	save_item(NAME(m_g1_timer));
+	save_item(NAME(m_g1_given));
+	save_item(NAME(m_g1_prev_ship));
+	save_item(NAME(m_g1_load_timer));
 }
 
 void bubsys_state::machine_reset()
@@ -2327,6 +2405,23 @@ ROM_START( twinbee )
 ROM_END
 
 ROM_START( gradius )
+	ROM_REGION( 0x10000, "maincpu", 0 )    /* 2 * 32k for code */
+	ROM_LOAD16_BYTE( "400-a06.15l",  0x00000, 0x08000, CRC(b99d8cff) SHA1(18e277827a534bab2b3b8b81e51d886b8382d435) )
+	ROM_LOAD16_BYTE( "400-a04.10l",  0x00001, 0x08000, CRC(d02c9552) SHA1(ec0aaa093541dab98412c11f666161cd558c383a) )
+
+	ROM_REGION16_BE( 0x40000, "maindata", 0 )    /* 2 * 128k for data */
+	ROM_LOAD16_BYTE( "456-a07.17l",  0x00000, 0x20000, CRC(92df792c) SHA1(aec916f70af92a2d6476d7a36ba9be265890f9aa) )
+	ROM_LOAD16_BYTE( "456-a05.12l",  0x00001, 0x20000, CRC(5cafb263) SHA1(7cd12c695ec6ef4d5785ce218911961fc3528e95) )
+
+	ROM_REGION( 0x2000, "audiocpu", 0 )    /* 64k for sound */
+	ROM_LOAD(      "400-e03.5l",   0x00000, 0x2000, CRC(a5a8e57d) SHA1(f4236770093392dec3f76835a5766e9b3ed64e2e) )
+
+	ROM_REGION( 0x0200,  "k005289", 0 )      /* 2x 256 byte for 0005289 wavetable data */
+	ROM_LOAD(      "400-a01.fse",  0x00000, 0x0100, CRC(5827b1e8) SHA1(fa8cf5f868cfb08bce203baaebb6c4055ee2a000) )
+	ROM_LOAD(      "400-a02.fse",  0x00100, 0x0100, CRC(2f44f970) SHA1(7ab46f9d5d587665782cefc623b8de0124a6d38a) )
+ROM_END
+
+ROM_START( gradiusl2 )
 	ROM_REGION( 0x10000, "maincpu", 0 )    /* 2 * 32k for code */
 	ROM_LOAD16_BYTE( "400-a06.15l",  0x00000, 0x08000, CRC(b99d8cff) SHA1(18e277827a534bab2b3b8b81e51d886b8382d435) )
 	ROM_LOAD16_BYTE( "400-a04.10l",  0x00001, 0x08000, CRC(d02c9552) SHA1(ec0aaa093541dab98412c11f666161cd558c383a) )
@@ -3122,6 +3217,7 @@ GAMEL(1985, konamigt,    0,        konamigt,   konamigt,   gx400_state,    empty
 GAME( 1985, rf2,         konamigt, rf2_gx400,  rf2,        gx400_state,    empty_init,      ROT0,   "Konami", "Konami RF2: Red Fighter",                 MACHINE_SUPPORTS_SAVE )
 GAME( 1985, twinbee,     0,        gx400,      twinbee,    gx400_state,    empty_init,      ROT90,  "Konami", "TwinBee (ROM version)",                   MACHINE_SUPPORTS_SAVE )
 GAME( 1985, gradius,     nemesis,  gradius,    gradius,    gx400_state,    empty_init,      ROT0,   "Konami", "Gradius (Japan, ROM version)",            MACHINE_SUPPORTS_SAVE )
+GAME( 1985, gradiusl2,   gradius,  gradius,    gradius,    gx400_state,    init_gradiusl2,  ROT0,   "hack (shmupmame)", "Gradius (Japan, ROM version) (Loop2 start, shmupmame)", MACHINE_SUPPORTS_SAVE )
 GAME( 1985, gwarrior,    0,        gx400,      gwarrior,   gx400_state,    empty_init,      ROT0,   "Konami", "Galactic Warriors",                       MACHINE_SUPPORTS_SAVE )
 GAME( 1986, salamand,    0,        salamand,   salamand,   salamand_state, empty_init,      ROT0,   "Konami", "Salamander (version D)",                  MACHINE_SUPPORTS_SAVE )
 GAME( 1986, salamandj,   salamand, salamand,   salamand,   salamand_state, empty_init,      ROT0,   "Konami", "Salamander (version J)",                  MACHINE_SUPPORTS_SAVE )

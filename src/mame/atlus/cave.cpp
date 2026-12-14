@@ -141,10 +141,124 @@ TIMER_CALLBACK_MEMBER(cave_state::vblank_end)
 		update_irq_state();
 	}
 	m_agallet_vblank_irq = 0;
+	if (m_ddp_loop2 && m_hack_counter < 0)
+	{
+		// shmupmame
+		address_space &mem = m_maincpu->space(AS_PROGRAM);
+		const bool demo = BIT(mem.read_byte(0x1017a5), 7);
+		for (int p = 0; p < 2; p++)
+		{
+			const u16 lives = mem.read_word(0x101964 + p * 2);
+			if (m_ddp_prev_lives[p] == 0 && lives >= 1 && lives <= 9 && !demo
+					&& mem.read_word(0x101978) == 0 && mem.read_word(0x10197a) == 0 && m_ddp_loop_wait == 0)
+				m_ddp_loop_wait = 240;
+			m_ddp_prev_lives[p] = lives;
+		}
+		if (m_ddp_loop_wait > 0 && (--m_ddp_loop_wait == 0 || mem.read_word(0x101572) == 0x14))
+		{
+			m_ddp_loop_wait = 0;
+			if (mem.read_word(0x10197a) == 0)
+			{
+				mem.write_word(0x10197a, 0x0001);
+				m_ddp_power_timer = 60;
+			}
+		}
+		// max shot for both players a moment later (as it would be after loop 1)
+		if (m_ddp_power_timer > 0 && --m_ddp_power_timer == 0)
+		{
+			mem.write_byte(0x102cad, 4);
+			mem.write_byte(0x102caf, 4);
+			mem.write_byte(0x102ced, 4);
+			mem.write_byte(0x102cef, 4);
+		}
+	}
+
+	if (m_dp_loop2)
+	{
+		address_space &space = m_maincpu->space(AS_PROGRAM);
+		uint8_t lives = space.read_byte(0x101A2F);
+		uint8_t livesp2 = space.read_byte(0x101A31);
+
+		if ( (lives == 0x03 && m_dp_last_lives == 0)  || (livesp2 == 0x03 && m_dp_last_lives_p2 == 0))
+		{
+			space.write_word(0x101a42, 0x0001);
+			m_dp_loop2_set = true;
+			m_hack_counter2 = 0;
+			//m_dp_shot_set = false;
+		}
+
+		if (m_dp_loop2_set && m_hack_counter2 < 300) m_hack_counter2++;
+
+		if (m_hack_counter2 >= 300 && !m_dp_shot_set)
+		{
+			space.write_byte(0x102179, 0x04);
+			space.write_byte(0x1021b9, 0x04);
+			m_dp_shot_set = true;
+		}
+
+		m_dp_last_lives = (int)lives;
+		m_dp_last_lives_p2 = (int)livesp2;
+	}
 }
 
 TIMER_DEVICE_CALLBACK_MEMBER(cave_state::vblank_start)
 {
+	if (m_hack_counter >= 0)
+	{
+		m_hack_counter++;
+		if (m_hack_counter > 400)
+		{
+			m_hack_counter = -1;
+
+			if (m_ddp_loop2)
+			{
+				m_maincpu->space(AS_PROGRAM).write_word(0x101296, 0x0004); // Enable autofire
+			}
+		}
+	}
+
+	if (m_mainram && m_hack_counter < 0)
+    {
+
+        if (m_delag_ddonpach)
+        {
+            u16 p1_input = m_io_in0.read_safe(0xffff);
+            u16 p2_input = ioport("IN1")->read();
+            m_mainram[0x947] = ~p1_input & 0xffff;
+            m_mainram[0x948] = ~p2_input & 0xffff;
+        }
+
+        if (m_delag_dfeveron)
+        {
+            u16 p1_input = ioport("IN0")->read();
+			u16 p2_input = ioport("IN1")->read();
+			m_mainram[0xB0A] = ~p1_input & 0xffff;
+			m_mainram[0xB0B] = ~p2_input & 0xffff;
+        }
+
+        if (m_delag_agallet)
+		{
+			u16 p1_input = ioport("IN0")->read();
+			u16 p2_input = ioport("IN1")->read();
+			m_mainram[0xE4] = ~p1_input & 0xffff;
+			m_mainram[0xE5] = ~p2_input & 0xffff;
+		}
+
+		if (m_delag_mazinger)
+		{
+			if (m_delag_frame_count < 120)
+			{
+				m_delag_frame_count++;
+			}
+			else
+			{
+				u16 p1_input = ioport("IN0")->read();
+				u16 p2_input = ioport("IN1")->read();
+				m_mainram[0xE4] = ~p1_input & 0xffff;
+				m_mainram[0xE5] = ~p2_input & 0xffff;
+			}
+		}
+    }
 	m_vblank_irq = 1;
 	update_irq_state();
 	m_spritegen[0]->get_sprite_info(m_screen[0]->visible_area());
@@ -449,7 +563,7 @@ void cave_z80_state::metmqstr_eeprom_w(u8 data)
 void cave_state::dfeveron_map(address_map &map)
 {
 	map(0x000000, 0x0fffff).rom();                                                                                // ROM
-	map(0x100000, 0x10ffff).ram();                                                                                // RAM
+	map(0x100000, 0x10ffff).ram().share("mainram");                                                                                // RAM
 	map(0x300000, 0x300003).rw("ymz", FUNC(ymz280b_device::read), FUNC(ymz280b_device::write)).umask16(0x00ff);   // YMZ280
 	map(0x400000, 0x40ffff).ram().share(m_spriteram[0]);                                                          // Sprites
 	map(0x500000, 0x507fff).m(m_tilemap[0], FUNC(tilemap038_device::vram_map));                                   // Layer 0
@@ -474,7 +588,7 @@ void cave_state::dfeveron_map(address_map &map)
 void cave_state::ddonpach_map(address_map &map)
 {
 	map(0x000000, 0x0fffff).rom();                                                                                // ROM
-	map(0x100000, 0x10ffff).ram();                                                                                // RAM
+	map(0x100000, 0x10ffff).ram().share("mainram");                                                                                // RAM
 	map(0x300000, 0x300003).rw("ymz", FUNC(ymz280b_device::read), FUNC(ymz280b_device::write)).umask16(0x00ff);   // YMZ280
 	map(0x400000, 0x40ffff).ram().share(m_spriteram[0]);                                                          // Sprites
 	map(0x500000, 0x507fff).m(m_tilemap[0], FUNC(tilemap038_device::vram_map));                                   // Layer 0
@@ -512,7 +626,7 @@ u16 cave_state::donpachi_videoregs_r(offs_t offset)
 void cave_state::donpachi_map(address_map &map)
 {
 	map(0x000000, 0x07ffff).rom();                                                                                              // ROM
-	map(0x100000, 0x10ffff).ram();                                                                                              // RAM
+	map(0x100000, 0x10ffff).ram().share("mainram");                                                                                              // RAM
 	map(0x200000, 0x207fff).m(m_tilemap[1], FUNC(tilemap038_device::vram_map));                                                 // Layer 1
 	map(0x300000, 0x307fff).m(m_tilemap[0], FUNC(tilemap038_device::vram_map));                                                 // Layer 0
 	map(0x400000, 0x403fff).mirror(0x004000).m(m_tilemap[2], FUNC(tilemap038_device::vram_8x8_map));                            // Layer 2
@@ -745,7 +859,7 @@ void cave_state::crusherm_map(address_map &map)
 void cave_z80_state::mazinger_map(address_map &map)
 {
 	map(0x000000, 0x07ffff).rom();                                                                                // ROM
-	map(0x100000, 0x10ffff).ram();                                                                                // RAM
+	map(0x100000, 0x10ffff).ram().share("mainram");                                                                                // RAM
 	map(0x200000, 0x20ffff).ram().share(m_spriteram[0]);                                                          // Sprites
 	map(0x300000, 0x30007f).w(m_spritegen[0], FUNC(sprite013_device::videoregs_w));                               // Video Regs
 	map(0x300000, 0x300007).r(FUNC(cave_z80_state::irq_cause_r));                                                 // IRQ Cause
@@ -997,7 +1111,7 @@ u16 cave_z80_state::sailormn_input0_r()
 void cave_z80_state::sailormn_map(address_map &map)
 {
 	map(0x000000, 0x07ffff).rom();                                                                                // ROM
-	map(0x100000, 0x10ffff).ram();                                                                                // RAM
+	map(0x100000, 0x10ffff).ram().share("mainram");                                                                                // RAM
 	map(0x110000, 0x110001).ram();                                                                                // (agallet)
 	map(0x200000, 0x3fffff).rom();                                                                                // ROM
 	map(0x400000, 0x407fff).ram();                                                                                // (agallet)
@@ -2133,6 +2247,10 @@ void cave_state::machine_start()
 	save_item(NAME(m_sound_irq));
 	save_item(NAME(m_unknown_irq));
 	save_item(NAME(m_agallet_vblank_irq));
+	save_item(NAME(m_delag_frame_count));
+	save_item(NAME(m_ddp_prev_lives)); // shmupmame
+	save_item(NAME(m_ddp_power_timer)); // shmupmame
+	save_item(NAME(m_ddp_loop_wait)); // shmupmame
 }
 
 void cave_z80_state::machine_start()
@@ -2159,6 +2277,15 @@ void cave_state::machine_reset()
 	m_sound_irq = 0;
 	m_unknown_irq = 0;
 	m_agallet_vblank_irq = 0;
+	m_delag_frame_count = 0;
+	m_hack_counter = 0;
+	m_hack_counter2 = 0;
+	m_dp_loop2_set = false;
+	m_dp_shot_set = false;
+	m_ddp_prev_lives[0] = m_ddp_prev_lives[1] = 0; // shmupmame
+	m_ddp_power_timer = 0;
+	m_ddp_loop_wait = 0;
+	m_ddp_loop2_set = false;
 }
 
 void cave_z80_state::machine_reset()
@@ -3292,6 +3419,34 @@ ROM_START( ddonpachj )
 	ROM_LOAD16_WORD( "eeprom-ddonpach.bin", 0x0000, 0x0080, CRC(315fb546) SHA1(7f597107d1610fc286413e0e93c794c80c0c554f) )
 ROM_END
 
+ROM_START( ddonpachl2 )
+	ROM_REGION( 0x100000, "maincpu", 0 )        /* 68000 Code */
+	ROM_LOAD16_BYTE( "b1.u27", 0x000000, 0x080000, CRC(b5cdc8d3) SHA1(58757b50e21a27e500a82c03f62cf02a85389926) )
+	ROM_LOAD16_BYTE( "b2.u26", 0x000001, 0x080000, CRC(6bbb063a) SHA1(e5de64b9c3efc0a38a2e0e16b78ee393bff63558) )
+
+	ROM_REGION( 0x800000, "sprites0", 0 )        /* Sprites: * 2 */
+	ROM_LOAD16_WORD_SWAP( "u50.bin", 0x000000, 0x200000, CRC(14b260ec) SHA1(33bda210302428d5500115d0c7a839cdfcb67d17) )
+	ROM_LOAD16_WORD_SWAP( "u51.bin", 0x200000, 0x200000, CRC(e7ba8cce) SHA1(ad74a6b7d53760b19587c4a6dbea937daa7e87ce) )
+	ROM_LOAD16_WORD_SWAP( "u52.bin", 0x400000, 0x200000, CRC(02492ee0) SHA1(64d9cc64a4ad189a8b03cf6a749ddb732b4a0014) )
+	ROM_LOAD16_WORD_SWAP( "u53.bin", 0x600000, 0x200000, CRC(cb4c10f0) SHA1(a622e8bd0c938b5d38b392b247400b744d8be288) )
+
+	ROM_REGION( 0x200000, "layer0", 0 )
+	ROM_LOAD( "u60.bin", 0x000000, 0x200000, CRC(903096a7) SHA1(a243e903fef7c4a7b71383263e82e42acd869261) )
+
+	ROM_REGION( 0x200000, "layer1", 0 )
+	ROM_LOAD( "u61.bin", 0x000000, 0x200000, CRC(d89b7631) SHA1(a66bb4955ca58fab8973ca37a0f971e9a67ce017) )
+
+	ROM_REGION( 0x200000, "layer2", 0 )
+	ROM_LOAD( "u62.bin", 0x000000, 0x200000, CRC(292bfb6b) SHA1(11b385991ee990eb5ef36e136b988802b5f90fa4) )
+
+	ROM_REGION( 0x400000, "ymz", 0 )    /* Samples */
+	ROM_LOAD( "u6.bin", 0x000000, 0x200000, CRC(9dfdafaf) SHA1(f5cb450cdc78a20c3a74c6dac05c9ac3cba08327) )
+	ROM_LOAD( "u7.bin", 0x200000, 0x200000, CRC(795b17d5) SHA1(cbfc29f1df9600c82e0fdae00edd00da5b73e14c) )
+
+	ROM_REGION16_BE( 0x80, "eeprom", 0 )
+	ROM_LOAD16_WORD( "eeprom-ddonpach.bin", 0x0000, 0x0080, CRC(315fb546) SHA1(7f597107d1610fc286413e0e93c794c80c0c554f) )
+ROM_END
+
 
 ROM_START( ddonpacha )
 	ROM_REGION( 0x100000, "maincpu", 0 )        /* 68000 Code */
@@ -3396,6 +3551,37 @@ ROM_START( donpachij )
 	ROM_LOAD16_WORD_SWAP( "prg.u29",     0x00000, 0x80000, CRC(6be14af6) SHA1(5b1158071f160efeded816ae4c4edca1d00d6e05) )
 
 	ROM_REGION( 0x400000, "sprites0", 0 )        /* Sprites */
+	ROM_LOAD16_WORD_SWAP( "atdp.u44", 0x000000, 0x200000, CRC(7189e953) SHA1(53adbe6ea5e01ecb48575e9db82cc3d0dc8a3726) )
+	ROM_LOAD16_WORD_SWAP( "atdp.u45", 0x200000, 0x200000, CRC(6984173f) SHA1(625dd6674adeb206815855b8b6a1fba79ed5c4cd) )
+
+	ROM_REGION( 0x100000, "layer0", 0 )
+	ROM_LOAD( "atdp.u54", 0x000000, 0x100000, CRC(6bda6b66) SHA1(6472e6706505bac17484fb8bf4e8922ced4adf63) )
+
+	ROM_REGION( 0x100000, "layer1", 0 )
+	ROM_LOAD( "atdp.u57", 0x000000, 0x100000, CRC(0a0e72b9) SHA1(997e8253777e7acca5a1c0c4026e78eecc122d5d) )
+
+	ROM_REGION( 0x040000, "layer2", 0 ) /* Text / Character Layer */
+	ROM_LOAD( "u58.bin", 0x000000, 0x040000, CRC(285379ff) SHA1(b9552edcec29ddf4b552800b145c398b94117ab0) )
+
+	ROM_REGION( 0x200000, "oki1", 0 )   /* OKIM6295 #1 Samples */
+	ROM_LOAD( "atdp.u33", 0x000000, 0x200000, CRC(d749de00) SHA1(64a0acc23eb2515e7d0459f0289919e083c63afc) )
+
+	ROM_REGION( 0x300000, "oki2", 0 )   /* OKIM6295 #2 Samples */
+	ROM_LOAD( "atdp.u32", 0x000000, 0x100000, CRC(0d89fcca) SHA1(e16ed15fa5e72537822f7b37e83ccfed0fa87338) )
+	ROM_LOAD( "atdp.u33", 0x100000, 0x200000, CRC(d749de00) SHA1(64a0acc23eb2515e7d0459f0289919e083c63afc) ) // unused?
+
+	ROM_REGION16_BE( 0x80, "eeprom", 0 )
+	ROM_LOAD16_WORD( "eeprom-donpachi.bin", 0x0000, 0x0080, CRC(315fb546) SHA1(7f597107d1610fc286413e0e93c794c80c0c554f) )
+
+	ROM_REGION( 0x0155, "pal", 0 )
+	ROM_LOAD( "peel18cv8p-15.u18", 0x0000, 0x0155, CRC(3f4787e9) SHA1(fc7da25c9f36c9cbc6ba5a7314c4828d405d1261) ) /* PEEL18CV8P-15 */
+ROM_END
+
+ROM_START( donpachil2 )
+	ROM_REGION( 0x080000, "maincpu", 0 )        /* 68000 code */
+	ROM_LOAD16_WORD_SWAP( "prg.u29",     0x00000, 0x80000, CRC(6be14af6) SHA1(5b1158071f160efeded816ae4c4edca1d00d6e05) )
+
+	ROM_REGION( 0x400000, "sprites0", 0 )        /* Sprites: * 2 */
 	ROM_LOAD16_WORD_SWAP( "atdp.u44", 0x000000, 0x200000, CRC(7189e953) SHA1(53adbe6ea5e01ecb48575e9db82cc3d0dc8a3726) )
 	ROM_LOAD16_WORD_SWAP( "atdp.u45", 0x200000, 0x200000, CRC(6984173f) SHA1(625dd6674adeb206815855b8b6a1fba79ed5c4cd) )
 
@@ -5438,6 +5624,7 @@ void cave_z80_state::init_agallet()
 {
 	init_cave();
 
+
 	init_z80_bank();
 	init_oki_bank(0);
 	init_oki_bank(1);
@@ -5449,6 +5636,7 @@ void cave_state::init_feversos()
 {
 	init_cave();
 
+	m_delag_dfeveron = true; // shmupmame
 	m_kludge = 2;
 }
 
@@ -5457,6 +5645,21 @@ void cave_state::init_donpachi()
 	init_cave();
 
 	m_time_vblank_irq = 90;
+	m_delag_donpachi = true; // shmupmame
+}
+
+void cave_state::init_donpachil2()
+{
+	init_donpachi();
+
+	m_hack_counter = 0;
+	m_hack_counter2 = 0;
+	m_dp_loop2 = true;
+	m_dp_loop2_set = false;
+	m_ddp_loop2_set = false;
+	m_dp_last_lives = 0;
+	m_dp_last_lives_p2 = 0;
+	m_dp_shot_set = false;
 }
 
 void cave_state::init_ddonpach()
@@ -5466,6 +5669,14 @@ void cave_state::init_ddonpach()
 	/* 4bpp but Only first 16 colors are used in palette index for Layer 0, 1. */
 	m_gfxdecode[0]->gfx(0)->set_granularity(256);
 	m_gfxdecode[0]->gfx(1)->set_granularity(256);
+	m_delag_ddonpach = true; // shmupmame
+}
+
+void cave_state::init_ddonpachl2()
+{
+	init_ddonpach();
+	m_hack_counter = 0;
+	m_ddp_loop2 = true;
 }
 
 void cave_state::init_esprade()
@@ -5508,6 +5719,8 @@ void cave_z80_state::init_hotdogst()
 void cave_z80_state::init_mazinger()
 {
 	init_cave();
+
+	m_delag_mazinger = true; // shmupmame
 
 	init_z80_bank();
 	init_oki_bank(0);
@@ -5605,6 +5818,7 @@ GAME( 1995, jumbogod,   0,        jumbogod, jumbogod, cave_state,     init_tjump
 // Version/Date string is stored at 68000 ROM 0x400-0x41f
 GAME( 1995, donpachi,   0,        donpachi, cave,     cave_state,     init_donpachi,  ROT270, "Cave (Atlus license)",                   "DonPachi (US)",                     MACHINE_SUPPORTS_SAVE ) // Ver.1.12 1995/05/2x XXXXX
 GAME( 1995, donpachij,  donpachi, donpachi, cave,     cave_state,     init_donpachi,  ROT270, "Cave (Atlus license)",                   "DonPachi (Japan)",                  MACHINE_SUPPORTS_SAVE ) // Ver.1.01 1995/05/11
+GAME( 1995, donpachil2, donpachij, donpachi, cave,     cave_state,     init_donpachil2,  ROT270, "hack (nimitz)",                   "DonPachi (Japan, Loop2 start, shmupmame)",                  MACHINE_SUPPORTS_SAVE ) // Ver.1.01 1995/05/11
 GAME( 1995, donpachijs, donpachi, donpachi, cave,     cave_state,     init_donpachi,  ROT270, "Cave (Atlus license)",                   "DonPachi (Japan, Satsuei version)", MACHINE_SUPPORTS_SAVE ) // Ver.1.01 1995/05/11
 GAME( 1995, donpachikr, donpachi, donpachi, cave,     cave_state,     init_donpachi,  ROT270, "Cave (Atlus license)",                   "DonPachi (Korea)",                  MACHINE_SUPPORTS_SAVE ) // Ver.1.12 1995/05/2x XXXXX
 GAME( 1995, donpachihk, donpachi, donpachi, cave,     cave_state,     init_donpachi,  ROT270, "Cave (Atlus license)",                   "DonPachi (Hong Kong)",              MACHINE_SUPPORTS_SAVE ) // Ver.1.10 1995/05/17  asia
@@ -5668,6 +5882,7 @@ GAME( 1998, tekkenbs,   0,        tekkenbs, tekkenbs, cave_state,     init_tjump
 // Version/Date string at 68000 ROM 0x400-0x41f is leftover from donpachi (DONPACHI Ver.1.12 1995/05/2x XXXXX)
 GAME( 1997, ddonpach,   0,        ddonpach, cave,     cave_state,     init_ddonpach,  ROT270, "Cave (Atlus license)",                   "DoDonPachi (World, 1997 2/ 5 Master Ver.)", MACHINE_SUPPORTS_SAVE )
 GAME( 1997, ddonpachj,  ddonpach, ddonpach, cave,     cave_state,     init_ddonpach,  ROT270, "Cave (Atlus license)",                   "DoDonPachi (Japan, 1997 2/ 5 Master Ver.)", MACHINE_SUPPORTS_SAVE )
+GAME( 1997, ddonpachl2, ddonpach, ddonpach, cave,     cave_state,     init_ddonpachl2,  ROT270, "hack (nimitz)",                   "DoDonPachi (Loop 2 start, shmupmame)", MACHINE_SUPPORTS_SAVE )
 // NOT an official CAVE release, but several PCBs have been converted to it and used on location.
 GAME( 2012, ddonpacha,  ddonpach, ddonpach, cave,     cave_state,     init_ddonpach,  ROT270, "hack (trap15)",                          "DoDonPachi (2012/02/12 Arrange Ver. 1.1) (hack)",  MACHINE_SUPPORTS_SAVE )
 

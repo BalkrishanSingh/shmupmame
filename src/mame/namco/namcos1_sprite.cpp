@@ -178,6 +178,16 @@ void namcos1_sprite_device::draw_sprites(screen_device &screen, bitmap_ind16 &bi
 	}
 }
 
+// shmupmame
+void namcos1_sprite_device::delag_copy_sprites()
+{
+	for (int i = 0; i < 0x800; i += 16)
+	{
+		for (int j = 10; j < 16; j++)
+			m_spriteram[i + j] = m_spriteram[i + j - 6];
+	}
+}
+
 void namcos1_sprite_device::copy_sprites()
 {
 	if (m_copy_sprites)

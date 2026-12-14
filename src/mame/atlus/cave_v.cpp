@@ -392,3 +392,4 @@ u32 ppsatan_state::screen_update_ppsatan_right(screen_device &screen, bitmap_rgb
 	machine().crosshair().get_crosshair(0).set_screen(&screen);
 	return screen_update_ppsatan_core(screen, bitmap, cliprect, 2);
 }
+

@@ -124,6 +124,9 @@ protected:
 
 	u16 m_screen_flag = 0;
 
+	bool m_delag2 = true;
+	bool m_delag1 = false;
+
 	// all
 	bitmap_ind16 m_sprite_buffer_bitmap;
 	std::unique_ptr<u16[]> m_buffer_objectram;
@@ -179,6 +182,8 @@ public:
 	void init_stdragon_gfx() ATTR_COLD;
 	void init_lordofkbp() ATTR_COLD;
 
+	void init_plusalph() ATTR_COLD; // shmupmame
+	void init_stdragon() ATTR_COLD; // shmupmame
 protected:
 	virtual void machine_start() override ATTR_COLD;
 	virtual void machine_reset() override ATTR_COLD;

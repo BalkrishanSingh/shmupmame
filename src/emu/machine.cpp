@@ -9,6 +9,15 @@
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
+#include "xmlfile.h" // shmupmame
+
+// shmupmame
+static int s_runahead_default = 0; // per-game default, see running_machine::start
+static bool s_runahead_env = false; // SHMUP_RUNAHEAD forces run-ahead: not loaded from or saved to the cfg
+namespace shmup_bypass { bool g_available = false; bool g_on = true; }
+static void runahead_config_load(config_type cfg_type, config_level cfg_level, util::xml::data_node const *parentnode);
+static void runahead_config_save(config_type cfg_type, util::xml::data_node *parentnode);
 
 #include "config.h"
 #include "crsshair.h"
@@ -149,6 +158,72 @@ void running_machine::start()
 {
 	// initialize basic can't-fail systems here
 	m_configuration = std::make_unique<configuration_manager>(*this);
+	// shmupmame
+	{
+		std::string_view const src(system().type.source());
+		auto const is = [&src] (std::string_view name) { return (src.size() >= name.size()) && (src.substr(src.size() - name.size()) == name); };
+		shmup_runahead::g_max_frames_bypass = is("psikyo/psikyosh.cpp") ? 1 : is("psikyo/psikyo.cpp") ? 2 : -1; // max while the sprite buffer bypass is on
+		if (is("sony/zn.cpp") || is("sony/taitogn.cpp") || is("konami/konamigv.cpp") || is("sega/stv.cpp") || is("konami/nemesis.cpp")
+				|| is("konami/konamigx.cpp") || is("cave/cv1k.cpp") || is("taito/halleys.cpp") || is("taito/darius.cpp") || is("upl/ninjakd2.cpp") || is("sega/model2.cpp"))
+			shmup_runahead::g_max_frames = 0; // PSX based, ST-V, nemesis; GX and CV1K too slow; halleys savestates incomplete
+		else if (is("igs/pgm.cpp") || is("seibu/seibuspi.cpp") || is("konami/gradius3.cpp") || is("konami/parodius.cpp") || is("konami/xexex.cpp") || is("konami/tmnt2.cpp")
+				|| is("capcom/1942.cpp") || is("capcom/1943.cpp") || is("dataeast/boogwing.cpp") || is("dataeast/vaportra.cpp") || is("irem/m72.cpp")
+				|| is("toaplan/vfive.cpp") || is("toaplan/twincobr.cpp") || is("toaplan/twincobr_ms.cpp") || is("toaplan/fireshrk.cpp") || is("seta/ssv.cpp") || is("seta/seta.cpp")
+				|| is("vsystem/pspikes.cpp") || is("dataeast/dec8.cpp")
+				// 1978-1984 games
+				|| is("midw8080/mw8080bw.cpp") || is("phoenix/phoenix.cpp") || is("universal/zerohour.cpp") || is("misc/enigma2.cpp")
+				|| is("williams/williams.cpp") || is("atari/centiped.cpp") || is("sega/zaxxon.cpp")
+				|| is("konami/timeplt.cpp") || is("konami/gyruss.cpp") || is("konami/junofrst.cpp") || is("gottlieb/gottlieb.cpp")
+				|| is("namco/gaplus.cpp") || is("tecmo/senjyo.cpp") || is("capcom/vulgus.cpp") || is("capcom/exedexes.cpp") || is("taito/retofinv.cpp")
+				|| is("nichibutsu/terracre.cpp") || is("nichibutsu/armedf.cpp")
+				|| is("capcom/sidearms.cpp") || is("toaplan/dogyuun.cpp") || is("toaplan/fixeight.cpp") || is("konami/hornet.cpp")
+				|| is("konami/thunderx.cpp") || is("taito/ninjaw.cpp")
+				|| is("misc/mcatadv.cpp") || is("seibu/raiden.cpp") || is("seibu/raiden2.cpp") || is("igs/pgm2.cpp"))
+			shmup_runahead::g_max_frames = 1;
+		else if (is("atlus/cave.cpp") || is("konami/twin16.cpp") || is("psikyo/psikyosh.cpp") || is("irem/m107.cpp") || is("toaplan/truxton2.cpp") || is("taito/taito_f3.cpp")
+				|| is("galaxian/galaxian.cpp") || is("namco/galaga.cpp") || is("kaneko/suprnova.cpp")
+				|| is("toaplan/toaplan1.cpp") || is("nmk/nmk16.cpp") || is("sega/segas16b.cpp") || is("dataeast/deco_mlc.cpp"))
+			shmup_runahead::g_max_frames = 2;
+		else
+			shmup_runahead::g_max_frames = 3; // toaplan/raizing.cpp, toaplan/raizing_batrider.cpp, psikyo/psikyo.cpp and the rest
+
+		// per-game exceptions (the game and its clones)
+		std::string_view const name(system().name), parent(system().parent);
+		auto const game = [&name, &parent] (std::string_view n) { return (name == n) || (parent == n); };
+		if (game("mazinger") || game("agallet") || game("feversos") || game("hotdogst") || game("macross2")
+				|| game("blkheart") || game("mustang") || game("arcadian") || game("tharrier")
+				|| game("dariusg") || game("dariusgx") || game("tcobra2") || game("spcinv95") || game("spacedx") || game("1944")) // feversos: Fever SOS and its clone Dangun Feveron
+			shmup_runahead::g_max_frames = 1; // cave.cpp: the rest of the driver stays at 2
+		if (game("stagger1"))
+			shmup_runahead::g_max_frames = 0; // nmk16.cpp: the rest of the driver stays at 2
+		if (game("batrider") || game("bbakraid"))
+			shmup_runahead::g_max_frames = 4; // raizing_batrider.cpp: up to 4
+	}
+	// default per game (used until the game's cfg saves a different value)
+	{
+		std::string_view const name(system().name), parent(system().parent);
+		auto const game = [&name, &parent] (std::string_view n) { return (name == n) || (parent == n); };
+		if (game("batrider") || game("bbakraid"))
+			s_runahead_default = 3;
+		else if (game("bgaregga"))
+			s_runahead_default = 2;
+		else
+			s_runahead_default = 0;
+	}
+	shmup_runahead::set_frames(s_runahead_default);
+	shmup_bypass::g_available = false; // drivers with a bypass set it when they start
+	{
+		std::string_view const src(system().type.source());
+		if ((src.size() >= 13) && (src.substr(src.size() - 13) == "nmk/nmk16.cpp"))
+			shmup_bypass::g_available = true; // nmk16: every screen update in the list draws with the bypass
+	}
+	shmup_bypass::g_on = true;
+	s_runahead_env = getenv("SHMUP_RUNAHEAD") != nullptr;
+	if (s_runahead_env)
+		shmup_runahead::set_frames(atoi(getenv("SHMUP_RUNAHEAD")));
+	m_configuration->config_register("shmupmame",
+				configuration_manager::load_delegate([] (config_type t, config_level l, util::xml::data_node const *n) { runahead_config_load(t, l, n); }),
+				configuration_manager::save_delegate([] (config_type t, util::xml::data_node *n) { runahead_config_save(t, n); }));
 	m_ui_input = std::make_unique<ui_input_manager_impl>(*this);
 	m_input = std::make_unique<input_manager>(*this);
 	m_output = std::make_unique<output_manager>(*this);
@@ -333,6 +408,101 @@ void running_machine::start()
 //  run - execute the machine
 //-------------------------------------------------
 
+// shmupmame
+
+namespace shmup_runahead { phase g_phase = phase::OFF; bool g_restoring = false; int g_frames = 0; int g_spec_count = 0; int g_cycle_frames = 1; int g_max_frames = 3; int g_max_frames_bypass = -1; }
+namespace { std::unique_ptr<ram_state> s_runahead_state; }
+
+bool shmup_runahead::state_ok(running_machine &machine)
+{
+	if (machine.save().supported())
+		return true;
+	for (device_t &device : device_enumerator(machine.root_device()))
+		if ((&device != &machine.root_device()) && (device.type().emulation_flags() & device_t::flags::SAVE_UNSUPPORTED))
+			return false;
+	return true;
+}
+
+// per-game settings in cfg/<game>.cfg, only stored when they differ from the default:
+// <shmupmame><runahead frames="1"/><bypass on="0"/></shmupmame>
+static void runahead_config_load(config_type cfg_type, config_level cfg_level, util::xml::data_node const *parentnode)
+{
+	if ((cfg_type != config_type::SYSTEM) || !parentnode)
+		return;
+	if (util::xml::data_node const *const node = parentnode->get_child("runahead"); node && !s_runahead_env)
+		shmup_runahead::set_frames(node->get_attribute_int("frames", 0));
+	if (util::xml::data_node const *const node = parentnode->get_child("bypass"))
+		shmup_bypass::g_on = node->get_attribute_int("on", 1) != 0;
+}
+
+static void runahead_config_save(config_type cfg_type, util::xml::data_node *parentnode)
+{
+	if (cfg_type != config_type::SYSTEM)
+		return;
+	if (!s_runahead_env && (shmup_runahead::wanted_frames() != s_runahead_default))
+		if (util::xml::data_node *const node = parentnode->add_child("runahead", nullptr))
+			node->set_attribute_int("frames", shmup_runahead::wanted_frames());
+	if (shmup_bypass::available() && !shmup_bypass::on())
+		if (util::xml::data_node *const node = parentnode->add_child("bypass", nullptr))
+			node->set_attribute_int("on", 0);
+}
+
+static void runahead_disable()
+{
+	shmup_runahead::g_phase = shmup_runahead::phase::OFF;
+	s_runahead_state.reset();
+}
+
+static void runahead_step(running_machine &machine)
+{
+	if (shmup_runahead::g_phase == shmup_runahead::phase::OFF)
+	{
+		// switched on in the tilde menu (or loaded from the game's cfg), needs save state support
+		if (shmup_runahead::frames() && machine.phase() == machine_phase::RUNNING && shmup_runahead::state_ok(machine) && !(machine.debug_flags & DEBUG_FLAG_ENABLED))
+		{
+			s_runahead_state = std::make_unique<ram_state>(machine.save());
+			shmup_runahead::g_phase = shmup_runahead::phase::IDLE;
+			osd_printf_verbose("Run-ahead: %d frame(s)\n", shmup_runahead::frames());
+		}
+		return;
+	}
+
+	// switched off: stop where the real timeline is current (after a restore, or before a save)
+	if (!shmup_runahead::frames() && (shmup_runahead::g_phase == shmup_runahead::phase::IDLE || shmup_runahead::g_phase == shmup_runahead::phase::SAVE_PENDING))
+	{
+		runahead_disable();
+		return;
+	}
+
+	if (shmup_runahead::g_phase == shmup_runahead::phase::SAVE_PENDING)
+	{
+		if (s_runahead_state->save() == STATERR_NONE)
+		{
+			shmup_runahead::g_spec_count = 0;
+			shmup_runahead::g_cycle_frames = std::max(shmup_runahead::frames(), 1);
+			shmup_runahead::g_phase = shmup_runahead::phase::SPECULATING;
+		}
+		else
+		{
+			osd_printf_warning("Run-ahead: save state failed, disabled\n");
+			runahead_disable();
+		}
+	}
+	else if (shmup_runahead::g_phase == shmup_runahead::phase::LOAD_PENDING)
+	{
+		shmup_runahead::g_restoring = true;
+		save_error const err = s_runahead_state->load();
+		shmup_runahead::g_restoring = false;
+		shmup_runahead::g_phase = shmup_runahead::phase::IDLE;
+		if (err != STATERR_NONE)
+		{
+			osd_printf_warning("Run-ahead: load state failed, disabled\n");
+			runahead_disable();
+		}
+	}
+}
+
+
 int running_machine::run(bool quiet)
 {
 	int error = EMU_ERR_NONE;
@@ -412,17 +582,42 @@ int running_machine::run(bool quiet)
 
 			// execute CPUs if not paused
 			if (!m_paused)
+			{
 				m_scheduler.timeslice();
+				runahead_step(*this); // shmupmame
+			}
 			// otherwise, just pump video updates and sound mapping updates through
 			else
 			{
+				// shmupmame
+				if (shmup_runahead::frames() == 1 && (shmup_runahead::g_phase == shmup_runahead::phase::SAVE_PENDING || (shmup_runahead::speculating() && shmup_runahead::g_spec_count == 0)))
+				{
+					// run it like a running frame (no pause/resume notifications), then restore the paused real frame
+					m_paused = false;
+					if (shmup_runahead::g_phase == shmup_runahead::phase::SAVE_PENDING)
+						runahead_step(*this); // save, start speculating
+					while (shmup_runahead::speculating() && !m_hard_reset_pending && !m_exit_pending)
+						m_scheduler.timeslice();
+					runahead_step(*this); // restore
+					m_paused = true;
+				}
 				m_video->frame_update();
 				sound().mapping_update();
 			}
 
 			// handle save/load
 			if (m_saveload_schedule != saveload_schedule::NONE)
+			{
+				// shmupmame
+				if (shmup_runahead::g_phase == shmup_runahead::phase::SPECULATING || shmup_runahead::g_phase == shmup_runahead::phase::LOAD_PENDING)
+				{
+					shmup_runahead::g_phase = shmup_runahead::phase::LOAD_PENDING;
+					runahead_step(*this);
+				}
+				if (shmup_runahead::g_phase == shmup_runahead::phase::SAVE_PENDING)
+					shmup_runahead::g_phase = shmup_runahead::phase::IDLE;
 				handle_saveload();
+			}
 		}
 		m_manager.http()->clear();
 

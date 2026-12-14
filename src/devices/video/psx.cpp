@@ -682,7 +682,9 @@ uint32_t psxgpu_device::update_screen(screen_device &screen, bitmap_rgb32 &bitma
 		}
 		else
 		{
-			n_displaystartx = m_n_displaystartx;
+			//n_displaystartx = m_n_displaystartx;
+			//n_displaystartx = n_drawoffset_x & 1023;
+			n_displaystartx = n_drawarea_x1 & 1023;
 		}
 
 		if( ( n_gpustatus & ( 1 << 0x14 ) ) != 0 )
@@ -761,7 +763,10 @@ uint32_t psxgpu_device::update_screen(screen_device &screen, bitmap_rgb32 &bitma
 			n_line = n_lines;
 			while( n_line > 0 )
 			{
-				uint16_t *p_n_src = p_p_vram[ n_y + n_displaystarty ] + 3 * n_x + n_displaystartx;
+				//uint16_t *p_n_src = p_p_vram[ n_y + n_displaystarty ] + 3 * n_x + n_displaystartx;
+				//uint16_t *p_n_src = p_p_vram[ n_y + (n_drawoffset_y & 1023) ] + 3 * n_x + n_displaystartx;
+				// HACK
+				uint16_t *p_n_src = p_p_vram[ n_y + (n_drawarea_y1 & 1023) ] + 3 * n_x + n_displaystartx;
 				uint32_t *p_n_dest = &bitmap.pix(n_y + n_top, n_x + n_left);
 
 				n_column = n_columns;
@@ -789,7 +794,10 @@ uint32_t psxgpu_device::update_screen(screen_device &screen, bitmap_rgb32 &bitma
 			n_line = n_lines;
 			while( n_line > 0 )
 			{
-				draw_scanline16( bitmap, n_x + n_left, n_y + n_top, n_columns, p_p_vram[ ( n_y + n_displaystarty ) & 1023 ] + n_x + n_displaystartx, pens() );
+				//draw_scanline16( bitmap, n_x + n_left, n_y + n_top, n_columns, p_p_vram[ ( n_y + n_displaystarty ) & 1023 ] + n_x + n_displaystartx, pens() );
+				//draw_scanline16( bitmap, n_x + n_left, n_y + n_top, n_columns, p_p_vram[ ( n_y + (n_drawoffset_y & 1023) ) & 1023 ] + n_x + n_displaystartx, pens() );
+				// HACK
+				draw_scanline16( bitmap, n_x + n_left, n_y + n_top, n_columns, p_p_vram[ ( n_y + (n_drawarea_y1 & 1023) ) & 1023 ] + n_x + n_displaystartx, pens() );
 				n_y++;
 				n_line--;
 			}

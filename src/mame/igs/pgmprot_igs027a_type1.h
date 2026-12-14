@@ -27,6 +27,9 @@ public:
 	void init_kovqhsgs();
 	void init_ddp3();
 	void init_ket();
+	void init_dojblkl2();
+	void init_ketl2ura();
+	void init_ketl2omote();
 	void init_espgal();
 	void init_puzzli2();
 	void init_py2k2();

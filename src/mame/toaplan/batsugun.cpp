@@ -51,6 +51,8 @@ public:
 	{ }
 
 	void batsugun(machine_config &config) ATTR_COLD;
+	void init_batsugun();
+	void init_batsugspl2();
 
 protected:
 	virtual void machine_reset() override ATTR_COLD;
@@ -60,6 +62,13 @@ protected:
 	required_device_array<gp9001vdp_device, 2> m_vdp;
 	required_device<okim6295_device> m_oki;
 	required_device<palette_device> m_palette;
+
+	bool m_bat_loop2 = false;
+	bool m_bat_loop2_set = false;
+	bool m_bat_shot_set = false;
+	int m_bat_last_lives = 0;
+	int m_bat_last_lives_p2 = 0;
+	int m_bat_counter = 0;
 
 private:
 	u32 screen_update(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
@@ -177,11 +186,60 @@ u32 batsugun_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, c
 	return 0;
 }
 
+void batsugun_state::init_batsugun()
+{
+	m_bat_loop2 = false;
+    m_bat_loop2_set = false;
+    m_bat_shot_set = false;
+    m_bat_last_lives = 0;
+	m_bat_last_lives_p2 = 0;
+    m_bat_counter = 0;
+}
+
+void batsugun_state::init_batsugspl2()
+{
+	m_bat_loop2 = true;
+    m_bat_loop2_set = false;
+    m_bat_shot_set = false;
+    m_bat_last_lives = 0;
+	m_bat_last_lives_p2 = 0;
+    m_bat_counter = 0;
+}
+
+//10139B
+
 void batsugun_state::screen_vblank(int state)
 {
 	// rising edge
 	if (state)
 	{
+		if (m_bat_loop2)
+		{
+			address_space &space = m_maincpu->space(AS_PROGRAM);
+			uint8_t lives = space.read_byte(0x10139b);
+			uint8_t livesp2 = space.read_byte(0x10139d);
+
+			if ( (lives == 0x03 && m_bat_last_lives == 0) || (livesp2 == 0x03 && m_bat_last_lives_p2 == 0) )
+			{
+				space.write_word(0x1013a8, 0x0001);
+				m_bat_loop2_set = true;
+				m_bat_counter = 0;
+				//m_bat_shot_set = false;
+			}
+
+			if (m_bat_loop2_set && m_bat_counter < 645) m_bat_counter++;
+
+			if (m_bat_counter >= 645 && !m_bat_shot_set)
+			{
+				space.write_byte(0x101413, 0x04);
+				space.write_byte(0x101453, 0x04);
+				m_bat_shot_set = true;
+			}
+
+			m_bat_last_lives = (int)lives;
+			m_bat_last_lives_p2 = (int)livesp2;
+		}
+
 		m_vdp[0]->screen_eof();
 		m_vdp[1]->screen_eof();
 	}
@@ -196,6 +254,9 @@ void batsugun_state::reset_audiocpu(int state)
 
 void batsugun_state::machine_reset()
 {
+	m_bat_counter = 0;
+    m_bat_loop2_set = false;
+    m_bat_shot_set = false;
 	if (m_audiocpu)
 		coin_sound_reset_w(0);
 }
@@ -570,6 +631,31 @@ ROM_START( batsugunsp )
 ROM_END
 
 
+ROM_START( batsugspl2 )
+	ROM_REGION( 0x080000, "maincpu", 0 )            /* Main 68K code */
+	ROM_LOAD16_WORD_SWAP( "tp-030sp.u69", 0x000000, 0x080000, CRC(8072a0cd) SHA1(3a0a9cdf894926a16800c4882a2b00383d981367) )
+
+	/* Secondary CPU is a Toaplan marked chip, (TS-007-Spy  TOA PLAN) */
+	/* It's a NEC V25 (PLCC94) (program uploaded by main CPU) */
+
+	ROM_REGION( 0x400000, "gp9001_0", 0 )
+	ROM_LOAD( "tp030_3l.bin", 0x000000, 0x100000, CRC(3024b793) SHA1(e161db940f069279356fca2c5bf2753f07773705) )
+	ROM_LOAD( "tp030_3h.bin", 0x100000, 0x100000, CRC(ed75730b) SHA1(341f0f728144a049486d996c9bb14078578c6879) )
+	ROM_LOAD( "tp030_4l.bin", 0x200000, 0x100000, CRC(fedb9861) SHA1(4b0917056bd359b21935358c6bcc729262be6417) )
+	ROM_LOAD( "tp030_4h.bin", 0x300000, 0x100000, CRC(d482948b) SHA1(31be7dc5cff072403b783bf203b9805ffcad7284) )
+
+	ROM_REGION( 0x200000, "gp9001_1", 0 )
+	ROM_LOAD( "tp030_5.bin",  0x000000, 0x100000, CRC(bcf5ba05) SHA1(40f98888a29cdd30cda5dfb60fdc667c69b0fdb0) )
+	ROM_LOAD( "tp030_6.bin",  0x100000, 0x100000, CRC(0666fecd) SHA1(aa8f921fc51590b5b05bbe0b0ad0cce5ff359c64) )
+
+	ROM_REGION( 0x40000, "oki", 0 )         /* ADPCM Samples */
+	ROM_LOAD( "tp030_2.bin", 0x00000, 0x40000, CRC(276146f5) SHA1(bf11d1f6782cefcad77d52af4f7e6054a8f93440) )
+
+	ROM_REGION( 0x1000, "plds", 0 )         /* Logic for mixing output of both GP9001 GFX controllers */
+	ROM_LOAD( "tp030_u19_gal16v8b-15.bin", 0x0000, 0x117, CRC(f71669e8) SHA1(ec1fbe04605fee864af4b01f001af227938c9f21) )
+ROM_END
+
+
 // a cost-cutting bootleg PCB with only M68000 + OKIM6295. A pair of TPC1020 seem to do the job of the GP9001s.
 // according to the dumper 'audio is pretty garbage, and some sprites overlay the UI incorrectly'
 ROM_START( batsugunbl )
@@ -653,7 +739,8 @@ void batsugun_bootleg_state::init_batsugunbl()
 *********************************************/
 
 //    YEAR  NAME         PARENT    MACHINE     INPUT       CLASS           INIT           ROT     COMPANY    FULLNAME & FLAGS
-GAME( 1993, batsugun,    0,        batsugun,   batsugun,   batsugun_state, empty_init,    ROT270, "Toaplan", "Batsugun", MACHINE_SUPPORTS_SAVE )
+GAME( 1993, batsugun,    0,        batsugun,   batsugun,   batsugun_state, init_batsugun,    ROT270, "Toaplan", "Batsugun", MACHINE_SUPPORTS_SAVE )
+GAME( 1993, batsugspl2,  batsugunsp,        batsugun,   batsugun,   batsugun_state, init_batsugspl2,    ROT270, "hack (nimitz)", "Batsugun Special (Loop2 start, shmupmame)", MACHINE_SUPPORTS_SAVE )
 GAME( 1993, batsuguna,   batsugun, batsugun,   batsugun,   batsugun_state, empty_init,    ROT270, "Toaplan", "Batsugun (older, set 1)", MACHINE_SUPPORTS_SAVE )
 GAME( 1993, batsugunc,   batsugun, batsugun,   batsugun,   batsugun_state, empty_init,    ROT270, "Toaplan", "Batsugun (older, set 2)", MACHINE_SUPPORTS_SAVE )
 GAME( 1993, batsugunb,   batsugun, batsugun,   batsugun,   batsugun_state, empty_init,    ROT270, "Toaplan", "Batsugun (Korean PCB)", MACHINE_SUPPORTS_SAVE ) // cheap looking PCB (same 'TP-030' numbering as original) but without Mask ROMs.  Still has original customs etc.  Jumpers were set to the Korea Unite Trading license, so likely made in Korea, not a bootleg tho.

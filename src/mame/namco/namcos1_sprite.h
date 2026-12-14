@@ -41,6 +41,7 @@ public:
 
 	void draw_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect);
 	void copy_sprites();
+	void delag_copy_sprites(); // shmupmame
 
 protected:
 	// device_t implementation

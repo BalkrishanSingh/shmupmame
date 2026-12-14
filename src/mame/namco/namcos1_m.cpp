@@ -680,6 +680,7 @@ void namcos1_state::init_shadowld()
 void namcos1_state::init_dspirit()
 {
 	driver_init();
+	m_delag = false;
 	key_type_1_init(0x36);
 }
 

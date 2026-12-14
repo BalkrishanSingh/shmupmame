@@ -149,6 +149,9 @@ public:
 
 	void init_cps1mult();
 	void init_sf2ee();
+	void init_varth();
+	void init_mercs();
+	void init_3wonders();
 	void init_wof();
 	void init_dino();
 	void init_punisher();
@@ -284,6 +287,9 @@ protected:
 	void sf2m10_map(address_map &map) ATTR_COLD;
 	void varthb2_map(address_map &map) ATTR_COLD;
 	void varthb3_map(address_map &map) ATTR_COLD;
+
+	bool m_delag = true; // shmupmame
+	bool m_delag_cps1 = true; // shmupmame
 
 	// game-specific
 	uint16_t m_sf2ceblp_prot = 0;

@@ -348,6 +348,9 @@ void menu_select_game::populate()
 			}
 		}
 
+		// shmupmame
+		std::erase_if(m_displaylist, [] (ui_system_info const &info) { return (info.driver->flags & machine_flags::IS_BIOS_ROOT) != 0; });
+
 		// iterate over entries
 		int curitem = 0;
 		for (ui_system_info const &elem : m_displaylist)

@@ -712,7 +712,7 @@ voodoo_1_device::voodoo_1_device(const machine_config &mconfig, device_type type
 	m_flush_flag(false),
 	m_fbram(nullptr),
 	m_fbmask(0),
-	m_rgboffs{ u32(~0), u32(~0), u32(~0) },
+	m_rgboffs{ ~u32(0), ~u32(0), ~u32(0) },
 	m_auxoffs(~0),
 	m_frontbuf(0),
 	m_backbuf(1),
@@ -2701,7 +2701,9 @@ int voodoo_1_device::update_common(bitmap_rgb32 &bitmap, const rectangle &clipre
 	m_video_changed = false;
 
 	// select the buffer to draw
-	int drawbuf = m_frontbuf;
+	//int drawbuf = m_frontbuf;
+	int drawbuf = m_backbuf; // shmupmame
+	m_renderer->wait("update_common"); // shmupmame
 	if (DEBUG_BACKBUF && machine().input().code_pressed(KEYCODE_L))
 		drawbuf = m_backbuf;
 

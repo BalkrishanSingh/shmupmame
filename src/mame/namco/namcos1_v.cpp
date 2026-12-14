@@ -7,6 +7,7 @@ Namco System 1 Video Hardware
 *******************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 #include "namcos1.h"
 #include "screen.h"
 
@@ -68,6 +69,7 @@ void namcos1_state::TilemapCB(u16 code, int &tile, int &mask)
 
 void namcos1_state::video_start()
 {
+	shmup_bypass::set_available(m_delag); // shmupmame
 	// set table for sprite color == 0x7f
 	for (int i = 0; i < 15; i++)
 		m_drawmode_table[i] = DRAWMODE_SHADOW;
@@ -136,6 +138,9 @@ u32 namcos1_state::screen_update(screen_device &screen, bitmap_ind16 &bitmap, co
 		m_c123tmap->draw(screen, bitmap, new_clip, priority, priority, 0);
 	}
 
+	if (m_delag && shmup_bypass::on()) // shmupmame
+		m_spritegen->delag_copy_sprites();
+
 	m_spritegen->draw_sprites(screen, bitmap, new_clip);
 	return 0;
 }
@@ -145,6 +150,10 @@ void namcos1_state::screen_vblank(int state)
 {
 	if (state)
 	{
+		// shmupmame
+		m_triram[0x26] = ~ioport("CONTROL0")->read();
+		m_triram[0x27] = ~ioport("CONTROL1")->read();
+
 		m_spritegen->copy_sprites();
 		m_maincpu->set_input_line(M6809_IRQ_LINE, ASSERT_LINE);
 		m_subcpu->set_input_line(M6809_IRQ_LINE, ASSERT_LINE);

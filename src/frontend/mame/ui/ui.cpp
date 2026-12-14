@@ -9,6 +9,7 @@
 *********************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 #include "ui/ui.h"
 
 #include "infoxml.h"
@@ -808,6 +809,10 @@ void mame_ui_manager::display_startup_screens(bool first_time)
 						if (((std::chrono::system_clock::from_time_t(m_last_launch_time) + std::chrono::hours(7 * 24)) >= now) && ((std::chrono::system_clock::from_time_t(m_last_warning_time) + std::chrono::hours(14 * 24)) >= now))
 							need_warning = false;
 					}
+
+					// shmupmame
+					if (!machine().rom_load().warnings() && options().skip_warnings())
+						need_warning = false;
 
 					// update the information to save out
 					m_unemulated_features = std::move(unemulated_features);
@@ -2015,22 +2020,70 @@ std::vector<ui::menu_item> mame_ui_manager::slider_init(running_machine &machine
 
 	m_sliders.clear();
 
+	// shmupmame
+	bool runahead_added = false;
+	auto const add_runahead = [this, &machine, &runahead_added] ()
+	{
+		if (runahead_added || !shmup_runahead::state_ok(machine) || !shmup_runahead::max_frames())
+			return;
+		runahead_added = true;
+		slider_alloc(std::string("Run-ahead (shmupmame)"), 0, 0, shmup_runahead::max_frames(), 1, [] (std::string *str, std::int32_t newval) -> std::int32_t
+		{
+			if (newval != SLIDER_NOCHANGE)
+				shmup_runahead::set_frames(newval);
+			std::int32_t const curval = shmup_runahead::wanted_frames();
+			std::int32_t const used = shmup_runahead::frames();
+			if (str)
+			{
+				*str = (curval == 0) ? "Off" : (curval == 1) ? "1 frame" : string_format("%d frames", curval);
+				if (used < curval)
+					*str += string_format(" (%d with the sprite buffer bypass on)", used);
+			}
+			return curval;
+		});
+	};
+	// shmupmame
+	bool bypass_added = false;
+	auto const add_bypass = [this, &bypass_added] ()
+	{
+		if (bypass_added || !shmup_bypass::available())
+			return;
+		bypass_added = true;
+		slider_alloc(std::string("Sprite buffer bypass (shmupmame)"), 0, 1, 1, 1, [] (std::string *str, std::int32_t newval) -> std::int32_t
+		{
+			if (newval != SLIDER_NOCHANGE)
+				shmup_bypass::g_on = newval != 0;
+			std::int32_t const curval = shmup_bypass::on() ? 1 : 0;
+			if (str)
+				*str = curval ? "On" : "Off (stock)";
+			return curval;
+		});
+	};
+
 	// add per-sound device and per-sound device channel volume
+	bool master_volume_added = false;
 	for (device_sound_interface &snd : sound_interface_enumerator(machine.root_device()))
 	{
 		// don't add microphones, speakers or devices without outputs
 		if (dynamic_cast<sound_io_device *>(&snd) || !snd.outputs())
 			continue;
 
-		// add overall volume first
-		if (m_sliders.empty())
+		// add overall volume first // shmupmame
+		if (!master_volume_added)
+		{
+			master_volume_added = true;
 			slider_alloc(_("Master Volume"), -960, 0, 120, 10, std::bind(&mame_ui_manager::slider_volume, this, _1, _2));
+			add_runahead(); // shmupmame
+			add_bypass();
+		}
 
 		slider_alloc(util::string_format(_("%1$s Volume"), snd.device().tag()), -960, 0, 120, 10, std::bind(&mame_ui_manager::slider_devvol, this, &snd, _1, _2));
 		if (snd.outputs() != 1)
 			for (int channel = 0; channel != snd.outputs(); channel ++)
 				slider_alloc(util::string_format(_("%1$s Channel %d Volume"), snd.device().tag(), channel), -960, 0, 120, 10, std::bind(&mame_ui_manager::slider_devvol_chan, this, &snd, channel, _1, _2));
 	}
+	add_runahead(); // shmupmame
+	add_bypass();
 
 	// add analog adjusters
 	for (auto &port : machine.ioport().ports())

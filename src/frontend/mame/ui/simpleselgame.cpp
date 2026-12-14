@@ -392,7 +392,8 @@ void simple_menu_select_game::custom_render(uint32_t flags, void *selectedref, f
 			unsigned line = 0;
 
 			// first line is version string
-			tempbuf[line++] = string_format("%s %s", emulator_info::get_appname(), build_version);
+			//tempbuf[line++] = string_format("%s %s", emulator_info::get_appname(), build_version);
+			tempbuf[line++] = string_format("%s %s", emulator_info::get_appname(), "Shmupmame 6.0 (0.289)");
 
 			// output message
 			while (line < std::size(tempbuf))

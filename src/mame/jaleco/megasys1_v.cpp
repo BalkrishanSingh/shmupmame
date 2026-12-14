@@ -194,6 +194,7 @@ actual code sent to the hardware.
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 #include "megasys1.h"
 #include "sound/ymopm.h"
 
@@ -201,6 +202,7 @@ actual code sent to the hardware.
 
 void megasys1_state::video_start()
 {
+	shmup_bypass::set_available(m_delag1 || m_delag2); // shmupmame
 	m_buffer_objectram = std::make_unique<u16[]>(0x2000);
 	m_buffer_spriteram16 = std::make_unique<u16[]>(0x2000);
 	m_buffer2_objectram = std::make_unique<u16[]>(0x2000);
@@ -464,6 +466,23 @@ void megasys1_typez_state::draw_sprites(screen_device &screen, bitmap_ind16 &bit
 void megasys1_state::draw_sprites(screen_device &screen, bitmap_ind16 &bitmap, const rectangle &cliprect)
 {
 	/* objram: 0x100*4 entries      spritedata: 0x80 entries */
+
+	// shmupmame
+	if (m_delag1 && shmup_bypass::on())
+	{
+		memcpy(m_buffer2_objectram.get(),m_buffer_objectram.get(), 0x2000);
+		memcpy(m_buffer_objectram.get(), m_objectram, 0x2000);
+		memcpy(m_buffer2_spriteram16.get(), m_buffer_spriteram16.get(), 0x2000);
+		memcpy(m_buffer_spriteram16.get(), &m_ram[0x8000/2], 0x2000);
+	}
+
+	if (m_delag2 && shmup_bypass::on())
+	{
+		memcpy(m_buffer2_objectram.get(),m_buffer_objectram.get(), 0x2000);
+		memcpy(m_buffer_objectram.get(), m_objectram, 0x2000);
+		memcpy(m_buffer2_spriteram16.get(), m_buffer_spriteram16.get(), 0x2000);
+		memcpy(m_buffer_spriteram16.get(), &m_ram[0x8000/2], 0x2000);
+	}
 
 	/* sprite order is from first in Sprite Data RAM (frontmost) to last */
 

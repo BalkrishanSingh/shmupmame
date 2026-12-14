@@ -57,6 +57,7 @@ Note:   if MAME_DEBUG is defined, pressing Z with:
 **************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 #include "psikyo.h"
 
 #include "endianness.h"
@@ -108,6 +109,7 @@ void psikyo_state::switch_bgbanks(u8 tmap, u8 bank)
 
 void psikyo_state::video_start()
 {
+	shmup_bypass::set_available(true); // shmupmame
 	m_spritelist = std::make_unique<sprite_t[]>(0x800/2*8*8);
 	m_sprite_ptr_pre = m_spritelist.get();
 	/* The Hardware is Capable of Changing the Dimensions of the Tilemaps, its safer to create
@@ -393,6 +395,12 @@ void psikyo_bootleg_state::get_sprites_bootleg()
 
 void psikyo_state::draw_sprites(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
 {
+	// shmupmame
+	if (shmup_bypass::on())
+	{
+		m_spriteram->copy();
+		get_sprites();
+	}
 	struct sprite_t *sprite_ptr = m_sprite_ptr_pre;
 	u32 transmask = 0;
 	if (m_sprite_ctrl & 4) transmask |= (1 << 0);

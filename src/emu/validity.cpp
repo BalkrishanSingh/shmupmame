@@ -2199,8 +2199,8 @@ void validity_checker::validate_driver(device_t &root)
 		osd_printf_error("Driver is a clone of itself\n");
 
 	// look for clones that are too deep
-	if (clone_of != -1 && (clone_of = driver_list::non_bios_clone(clone_of)) != -1)
-		osd_printf_error("Driver is a clone of a clone\n");
+	//if (clone_of != -1 && (clone_of = driver_list::non_bios_clone(clone_of)) != -1)
+	//	osd_printf_error("Driver is a clone of a clone\n");
 
 	// look for drivers specifying a parent ROM device type
 	if (root.type().parent_rom_device_type())

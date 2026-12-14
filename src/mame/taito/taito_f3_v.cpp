@@ -298,6 +298,7 @@ Playfield tile info:
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 #include "taito_f3.h"
 
 #include <algorithm>
@@ -324,7 +325,7 @@ const taito_f3_state::F3config taito_f3_state::f3_config_table[] = {
 	{ GUNLOCK,   1,     2 },
 	{ LIGHTBR,   1,     2 },
 	{ KAISERKN,  0,     2 },
-	{ DARIUSG,   0,     2 },
+	{ DARIUSG,   0,     1 }, // shmupmame
 	{ BUBSYMPH,  1,     1 },
 	{ SPCINVDX,  1,     1 },
 	{ HTHERO95,  0,     1 },
@@ -500,6 +501,7 @@ void taito_f3_state::create_tilemaps(bool extend)
 
 void taito_f3_state::video_start()
 {
+	shmup_bypass::set_available(m_game == DARIUSG); // shmupmame
 	const F3config *pCFG = &f3_config_table[0];
 
 	m_spritelist = nullptr;
@@ -538,6 +540,21 @@ void taito_f3_state::video_start()
 
 	save_item(NAME(m_control_0));
 	save_item(NAME(m_control_1));
+
+	// shmupmame
+	m_spritebuf = std::make_unique<u16[]>(0x10000 / 2);
+	std::fill_n(m_spritebuf.get(), 0x10000 / 2, 0);
+	save_pointer(NAME(m_spritebuf), 0x10000 / 2);
+	save_item(NAME(m_flipscreen));
+	save_item(NAME(m_sprite_bank));
+	save_item(NAME(m_sprite_trails));
+	save_item(NAME(m_sprite_extra_planes));
+	save_item(NAME(m_sprite_pen_mask));
+	save_item(NAME(m_textram_row_usage));
+	save_item(NAME(m_sprite_pri_row_usage));
+	save_item(NAME(m_tilemap_row_usage));
+	save_item(NAME(m_sprite_framebuffer));
+	machine().save().register_postload(save_prepost_delegate(FUNC(taito_f3_state::sprites_postload), this));
 
 	m_gfxdecode->gfx(0)->set_source(reinterpret_cast<u8 *>(m_charram.target()));
 	m_gfxdecode->gfx(1)->set_source(reinterpret_cast<u8 *>(m_pivot_ram.target()));
@@ -1287,7 +1304,10 @@ inline void taito_f3_state::f3_drawgfx(const tempsprite &sprite, const rectangle
 
 void taito_f3_state::get_sprite_info()
 {
-	const u16 *spriteram16_ptr = m_spriteram.target();
+	// shmupmame
+	if (!m_spritebuf_reload)
+		std::copy_n(m_spriteram.target(), 0x10000 / 2, m_spritebuf.get());
+	const u16 *spriteram16_ptr = m_spritebuf.get();
 
 	struct sprite_axis {
 		fixed8 block_scale = 1 << 8;
@@ -1428,6 +1448,14 @@ void taito_f3_state::get_sprite_info()
 }
 
 
+// shmupmame
+void taito_f3_state::sprites_postload()
+{
+	m_spritebuf_reload = true;
+	get_sprite_info();
+	m_spritebuf_reload = false;
+}
+
 void taito_f3_state::draw_sprites(const rectangle &cliprect)
 {
 	if (!m_sprite_trails) {
@@ -1448,11 +1476,13 @@ u32 taito_f3_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, c
 	bitmap.fill(0, cliprect);
 
 	// TODO: presumably "sprite lag" is timing of sprite ram/framebuffer access.
-	if (m_sprite_lag == 0) {
+	// shmupmame
+	const int sprite_lag = (m_game == DARIUSG && !shmup_bypass::on()) ? 2 : m_sprite_lag;
+	if (sprite_lag == 0) {
 		get_sprite_info();
 		draw_sprites(cliprect);
 		scanline_draw(bitmap, cliprect);
-	} else if (m_sprite_lag == 1) {
+	} else if (sprite_lag == 1) {
 		scanline_draw(bitmap, cliprect);
 		get_sprite_info();
 		draw_sprites(cliprect);

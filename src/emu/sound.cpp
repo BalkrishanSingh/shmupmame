@@ -9,6 +9,7 @@
 ***************************************************************************/
 
 #include "emu.h"
+#include "runahead.h" // shmupmame
 
 #include "audio_effects/aeffect.h"
 #include "resampler.h"
@@ -806,6 +807,10 @@ void sound_manager::before_devices_init()
 
 void sound_manager::postload()
 {
+	// shmupmame
+	if (shmup_runahead::restoring())
+		return;
+
 #ifndef SOUND_DISABLE_THREADING
 	std::unique_lock<std::mutex> dlock(m_effects_data_mutex);
 #endif
@@ -997,6 +1002,9 @@ void sound_manager::input_get(int id, sound_stream &stream)
 
 void sound_manager::output_push(int id, sound_stream &stream)
 {
+	if (shmup_runahead::speculating()) // shmupmame
+		return;
+
 	auto &spk = m_speakers[id];
 	auto &out = spk.m_buffer;
 	auto &inp = stream.m_input_buffer;
@@ -2672,6 +2680,10 @@ u64 sound_manager::rate_and_time_to_index(attotime time, u32 sample_rate) const
 void sound_manager::update(s32)
 {
 	auto profile = g_profiler.start(PROFILER_SOUND);
+
+	// shmupmame
+	if (shmup_runahead::speculating())
+		return;
 
 	mapping_update();
 	streams_update();
