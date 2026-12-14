@@ -58,3 +58,7 @@ regtests/jedutil/output
 !/ui/
 !/disabling_crt_effect.txt
 !/readme_shmupmame_6.0.txt
+
+# macOS port build & bundle files
+!/shmupmame.flt
+!/macos/

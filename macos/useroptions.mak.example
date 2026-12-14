@@ -1,0 +1,10 @@
+SUBTARGET = shmupmame
+SOURCEFILTER = shmupmame.flt
+OSD = sdl
+# Point SDL_FRAMEWORK_PATH to a directory containing SDL2.framework
+SDL_FRAMEWORK_PATH = $(HOME)/Library/Frameworks
+LDOPTS = -Wl,-rpath,@executable_path/../Frameworks
+NOWERROR = 1
+IGNORE_GIT = 1
+STRIP_SYMBOLS = 1
+USE_QTDEBUG = 0

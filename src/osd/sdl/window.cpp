@@ -43,6 +43,30 @@
 //  PARAMETERS
 //============================================================
 
+static void restore_fullscreen_before_destroy(SDL_Window *window, bool is_fullscreen, bool switchres, SDL_DisplayMode &original_mode)
+{
+	if (!is_fullscreen || !window)
+		return;
+
+	if (switchres)
+	{
+		SDL_SetWindowFullscreen(window, 0);
+		SDL_SetWindowDisplayMode(window, &original_mode);
+		SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN);
+		return;
+	}
+
+#ifdef SDLMAME_MACOSX
+	SDL_SetWindowFullscreen(window, 0);
+	// Pump events briefly so macOS finishes its async Space exit before SDL_DestroyWindow.
+	for (int i = 0; i < 60 && (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)); ++i)
+	{
+		SDL_PumpEvents();
+		SDL_Delay(10);
+	}
+#endif
+}
+
 // these are arbitrary values since AFAIK there's no way to make X/SDL tell you
 #define WINDOW_DECORATION_WIDTH (8) // should be more than plenty
 #define WINDOW_DECORATION_HEIGHT (48)   // title bar + bottom drag region
@@ -73,6 +97,11 @@
 bool sdl_osd_interface::window_init()
 {
 	osd_printf_verbose("Enter sdlwindow_init\n");
+
+#ifdef SDLMAME_MACOSX
+	SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
+	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+#endif
 
 	// We may want to set a number of the hints SDL2 provides.
 	// The code below will document which hints were set.
@@ -214,17 +243,7 @@ void sdl_window_info::toggle_full_screen()
 
 	// kill off the drawers
 	renderer_reset();
-	bool is_osx = false;
-#ifdef SDLMAME_MACOSX
-	// FIXME: This is weird behaviour and certainly a bug in SDL
-	is_osx = true;
-#endif
-	if (fullscreen() && (video_config.switchres || is_osx))
-	{
-		SDL_SetWindowFullscreen(platform_window(), 0);
-		SDL_SetWindowDisplayMode(platform_window(), &m_original_mode);
-		SDL_SetWindowFullscreen(platform_window(), SDL_WINDOW_FULLSCREEN);
-	}
+	restore_fullscreen_before_destroy(platform_window(), fullscreen(), video_config.switchres, m_original_mode);
 	SDL_DestroyWindow(platform_window());
 	set_platform_window(nullptr);
 	downcast<sdl_osd_interface &>(machine().osd()).release_keys();
@@ -621,12 +640,7 @@ void sdl_window_info::complete_destroy()
 	show_pointer();
 	release_pointer();
 
-	if (fullscreen() && video_config.switchres)
-	{
-		SDL_SetWindowFullscreen(platform_window(), 0);
-		SDL_SetWindowDisplayMode(platform_window(), &m_original_mode);
-		SDL_SetWindowFullscreen(platform_window(), SDL_WINDOW_FULLSCREEN);
-	}
+	restore_fullscreen_before_destroy(platform_window(), fullscreen(), video_config.switchres, m_original_mode);
 
 	renderer_reset();
 	SDL_DestroyWindow(platform_window());
@@ -842,8 +856,13 @@ int sdl_window_info::complete_create()
 
 	// create the SDL window
 	// soft driver also used | SDL_WINDOW_INPUT_GRABBED | SDL_WINDOW_MOUSE_FOCUS
+#ifdef SDLMAME_MACOSX
+	const Uint32 fullscreen_flag = video_config.switchres ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_FULLSCREEN_DESKTOP;
+#else
+	const Uint32 fullscreen_flag = SDL_WINDOW_FULLSCREEN;
+#endif
 	m_extra_flags |= (fullscreen() ?
-			SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_FULLSCREEN : SDL_WINDOW_RESIZABLE);
+			SDL_WINDOW_INPUT_FOCUS | fullscreen_flag : SDL_WINDOW_RESIZABLE);
 
 #if defined(SDLMAME_WIN32)
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
