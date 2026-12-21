@@ -1,0 +1,98 @@
+name: Watch Upstream MAME
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 9 * * 1'
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare mamedev/mame against pinned base tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_TAG: mame0289
+        run: |
+          set -euo pipefail
+          LATEST_TAG="$(gh api 'repos/mamedev/mame/tags?per_page=100' --jq '[.[].name | select(test("^mame[0-9]{4}$"))] | sort | last // "unknown"')"
+          BASE_DATE="$(gh api "repos/mamedev/mame/commits/${BASE_TAG}" --jq '.commit.committer.date')"
+          SINCE_DATE="$(python3 -c 'import datetime, sys; dt = datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")) + datetime.timedelta(seconds=1); print(dt.strftime("%Y-%m-%dT%H:%M:%SZ"))' "${BASE_DATE}")"
+
+          python3 - "${LATEST_TAG}" "${BASE_TAG}" "${BASE_DATE}" "${SINCE_DATE}" <<'PY'
+          import json, subprocess, sys
+
+          latest_tag, base_tag, base_date, since_date = sys.argv[1:5]
+          paths = [
+              "src/osd/modules/osdwindow.h",
+              "src/osd/modules/render/drawbgfx.h",
+              "src/osd/modules/render/drawogl.cpp",
+              "src/osd/sdl/window.cpp",
+              "src/osd/sdl/osdsdl.cpp",
+              "src/emu/machine.cpp",
+              "src/mame/cave/cv1k.cpp",
+              "src/mame/atlus/cave.cpp",
+              "src/mame/toaplan/raizing.cpp",
+          ]
+
+          def clean(msg: str) -> str:
+              return (
+                  msg.splitlines()[0]
+                  .replace("`", "'")
+                  .replace("@", "@\u200b")
+                  .replace("#", "#\u200b")
+                  .replace("<", "&lt;")
+                  .replace(">", "&gt;")
+                  .replace("[", "\\[")
+                  .replace("]", "\\]")
+              )
+
+          sections = []
+          for p in paths:
+              out = subprocess.check_output(
+                  ["gh", "api", f"repos/mamedev/mame/commits?sha=master&since={since_date}&path={p}&per_page=10"],
+                  text=True,
+              )
+              commits = json.loads(out)
+              if commits:
+                  lines = [f"- `{c['sha'][:7]}` ({c['commit']['author']['date'][:10]}) {clean(c['commit']['message'])}" for c in commits]
+                  sections.append(f"\n#### `{p}`\n" + "\n".join(lines))
+
+          digest_src = latest_tag + "\n" + "\n".join(sections)
+          import hashlib
+          digest = hashlib.sha256(digest_src.encode()).hexdigest()[:16]
+
+          body = (
+              f"<!-- upstream-digest:{digest} -->\n"
+              f"## Upstream MAME Check\n\n"
+              f"- Pinned base tag: `{base_tag}` ({base_date})\n"
+              f"- Latest upstream tag: `{latest_tag}`\n\n"
+              f"### Recent upstream commits touching macOS SDL / ShmupMAME core paths\n"
+              + ("".join(sections) if sections else "\n_No new matching commits._\n")
+              + "\n\n---\nReminder: upstream ShmupMAME overlays (nimitz) are distributed outside GitHub, so review commits carefully before cherry-picking or rebasing onto a new MAME tag.\n"
+          )
+
+          with open("/tmp/report.md", "w") as f:
+              f.write(body)
+          with open("/tmp/digest.txt", "w") as f:
+              f.write(digest)
+          PY
+
+          DIGEST="$(cat /tmp/digest.txt)"
+          EXISTING="$(gh issue list --repo "${GITHUB_REPOSITORY}" --label upstream-watch --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "${EXISTING}" ]]; then
+            LAST_MATCH="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${EXISTING}" --jq '.body' | grep -o "upstream-digest:${DIGEST}" || true)"
+            COMMENTS_MATCH="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${EXISTING}/comments?per_page=100" --jq 'add | .[-1].body // ""' | grep -o "upstream-digest:${DIGEST}" || true)"
+            if [[ -n "${LAST_MATCH}" || -n "${COMMENTS_MATCH}" ]]; then
+              echo "No changes since last report (${DIGEST}); skipping comment."
+              exit 0
+            fi
+            gh issue comment "${EXISTING}" --repo "${GITHUB_REPOSITORY}" --body-file /tmp/report.md
+          else
+            gh label create upstream-watch --repo "${GITHUB_REPOSITORY}" --color 0e8a16 --description "Automated upstream MAME watch" || true
+            gh issue create --repo "${GITHUB_REPOSITORY}" --title "Upstream MAME updates since ${BASE_TAG}" --label upstream-watch --body-file /tmp/report.md
+          fi

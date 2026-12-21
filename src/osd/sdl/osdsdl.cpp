@@ -710,6 +710,9 @@ void sdl_osd_interface::process_window_event(SDL_Event const &event)
 		if (!window->fullscreen())
 #endif
 		{
+#ifdef SDLMAME_MACOSX
+			dynamic_cast<sdl_window_info &>(*window).sync_fullscreen_flag();
+#endif
 			//osd_printf_info("got resize SDL window %s OSD window %p target %d (%d x %d)\n", event.window.windowID, window, window->target()->index(), event.window.data1, event.window.data2);
 			window->renderer().notify_changed();
 		}
@@ -800,9 +803,17 @@ void sdl_osd_interface::check_osd_inputs()
 	auto &inp = machine().ui_input();
 	if (inp.pressed(IPT_OSD_1) && !(machine().debug_flags & DEBUG_FLAG_OSD_ENABLED))
 	{
+#ifdef SDLMAME_MACOSX
+		const bool mac_in_place = !video_config.switchres && (osd_common_t::window_list().size() == 1);
+#else
+		const bool mac_in_place = false;
+#endif
 		// destroy the renderers first so that the render module can bounce if it depends on having a window handle
-		for (auto it = osd_common_t::window_list().rbegin(); osd_common_t::window_list().rend() != it; ++it)
-			(*it)->renderer_reset();
+		if (!mac_in_place)
+		{
+			for (auto it = osd_common_t::window_list().rbegin(); osd_common_t::window_list().rend() != it; ++it)
+				(*it)->renderer_reset();
+		}
 		for (auto const &curwin : osd_common_t::window_list())
 			dynamic_cast<sdl_window_info &>(*curwin).toggle_full_screen();
 	}

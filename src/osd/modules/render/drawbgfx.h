@@ -50,6 +50,7 @@ public:
 	virtual void set_sliders_dirty() override;
 
 #ifdef OSD_SDL
+	virtual bool uses_pixel_coords() const override { return true; }
 	virtual int xy_to_render_target(const int x, const int y, int *xt, int *yt) override;
 #endif
 

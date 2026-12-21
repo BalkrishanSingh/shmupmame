@@ -1,0 +1,101 @@
+name: Build macOS (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - 'shmupmame-*'
+    paths:
+      - 'makefile'
+      - 'macos/**'
+      - 'ini/**'
+      - 'glsl/**'
+      - 'ctrlr/**'
+      - 'plugins/**'
+      - 'bgfx/**'
+      - 'artwork/**'
+      - 'scripts/**'
+      - 'shmupmame.flt'
+      - 'readme_shmupmame_*.txt'
+      - 'disabling_crt_effect.txt'
+      - 'src/devices/**'
+      - 'src/emu/**'
+      - 'src/frontend/**'
+      - 'src/lib/**'
+      - 'src/mame/**'
+      - 'src/osd/**'
+      - '3rdparty/**'
+      - '.github/workflows/build-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      SDL_VERSION: '2.32.10'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: '500M'
+      CCACHE_SLOPPINESS: 'time_macros'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: brew install ccache
+
+      - name: Download SDL2 framework
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/SDL2.dmg "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL2-${SDL_VERSION}.dmg"
+          trap 'hdiutil detach /tmp/sdl2_mount -quiet || true; rm -f /tmp/SDL2.dmg' EXIT
+          hdiutil attach -readonly -nobrowse -mountpoint /tmp/sdl2_mount /tmp/SDL2.dmg
+          mkdir -p "${HOME}/Library/Frameworks"
+          rm -rf "${HOME}/Library/Frameworks/SDL2.framework"
+          ditto /tmp/sdl2_mount/SDL2.framework "${HOME}/Library/Frameworks/SDL2.framework"
+          codesign --verify --deep --strict "${HOME}/Library/Frameworks/SDL2.framework"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: shmupmame-macos-arm64-ccache-${{ hashFiles('shmupmame.flt', 'scripts/src/cpu.lua') }}-${{ github.sha }}
+          restore-keys: |
+            shmupmame-macos-arm64-ccache-${{ hashFiles('shmupmame.flt', 'scripts/src/cpu.lua') }}-
+            shmupmame-macos-arm64-ccache-
+
+      - name: Build and package DMG
+        run: |
+          chmod +x macos/build.sh
+          ./macos/build.sh --build --dmg --out build/macos
+          ccache -s || true
+
+      - name: Smoke test packaged app
+        run: |
+          APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)"
+          echo "APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
+          "build/macos/ShmupMAME ${APP_VERSION}.app/Contents/MacOS/ShmupMAME" -version
+          "build/macos/ShmupMAME ${APP_VERSION}.app/Contents/MacOS/shmupmame-bin" -listfull | sed -n '1,5p'
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShmupMAME-${{ env.APP_VERSION }}-macOS-arm64
+          path: build/macos/ShmupMAME-${{ env.APP_VERSION }}-macOS-arm64.dmg
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/macos/ShmupMAME-${{ env.APP_VERSION }}-macOS-arm64.dmg
+          generate_release_notes: true

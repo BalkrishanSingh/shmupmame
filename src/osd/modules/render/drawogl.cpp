@@ -297,6 +297,7 @@ public:
 	virtual int draw(const int update) override;
 
 #ifndef OSD_WINDOWS
+	virtual bool uses_pixel_coords() const override { return true; }
 	virtual int xy_to_render_target(const int x, const int y, int *xt, int *yt) override;
 #endif
 	virtual render_primitive_list *get_primitives() override

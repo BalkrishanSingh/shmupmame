@@ -58,8 +58,8 @@ static void restore_fullscreen_before_destroy(SDL_Window *window, bool is_fullsc
 
 #ifdef SDLMAME_MACOSX
 	SDL_SetWindowFullscreen(window, 0);
-	// Pump events briefly so macOS finishes its async Space exit before SDL_DestroyWindow.
-	for (int i = 0; i < 60 && (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)); ++i)
+	// Pump events until macOS finishes its async Space exit before SDL_DestroyWindow.
+	for (int i = 0; i < 200 && (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)); ++i)
 	{
 		SDL_PumpEvents();
 		SDL_Delay(10);
@@ -101,6 +101,7 @@ bool sdl_osd_interface::window_init()
 #ifdef SDLMAME_MACOSX
 	SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+	SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
 #endif
 
 	// We may want to set a number of the hints SDL2 provides.
@@ -229,17 +230,59 @@ void sdl_window_info::notify_changed()
 //  sdlwindow_toggle_full_screen
 //============================================================
 
+void sdl_window_info::sync_fullscreen_flag()
+{
+#ifdef SDLMAME_MACOSX
+	if (platform_window() != nullptr)
+	{
+		const bool is_fs = (SDL_GetWindowFlags(platform_window()) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+		set_fullscreen(is_fs);
+	}
+#endif
+}
+
 void sdl_window_info::toggle_full_screen()
 {
 	// if we are in debug mode, never go full screen
 	if (machine().debug_flags & DEBUG_FLAG_OSD_ENABLED)
 		return;
 
+#ifdef SDLMAME_MACOSX
+	sync_fullscreen_flag();
+#endif
+
 	// If we are going fullscreen (leaving windowed) remember our windowed size
 	if (!fullscreen())
 	{
 		m_windowed_dim = get_size();
 	}
+
+#ifdef SDLMAME_MACOSX
+	// Toggle macOS Space fullscreen in place when switchres is off to avoid teardown flicker and crashes.
+	if (!video_config.switchres && platform_window() != nullptr)
+	{
+		const bool target_fs = !fullscreen();
+		const Uint32 fs_flag = target_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0;
+		if (SDL_SetWindowFullscreen(platform_window(), fs_flag) == 0)
+		{
+			bool final_fs = fullscreen();
+			for (int i = 0; i < 200; ++i)
+			{
+				final_fs = (SDL_GetWindowFlags(platform_window()) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
+				if (final_fs == target_fs)
+					break;
+				SDL_PumpEvents();
+				SDL_Delay(10);
+			}
+			set_fullscreen(final_fs);
+			if (!final_fs && m_windowed_dim.width() > 0 && m_windowed_dim.height() > 0)
+				SDL_SetWindowSize(platform_window(), m_windowed_dim.width(), m_windowed_dim.height());
+			downcast<sdl_osd_interface &>(machine().osd()).release_keys();
+			notify_changed();
+			return;
+		}
+	}
+#endif
 
 	// kill off the drawers
 	renderer_reset();
@@ -323,6 +366,18 @@ void sdl_window_info::update_cursor_state()
 
 int sdl_window_info::xy_to_render_target(int x, int y, int *xt, int *yt)
 {
+#ifdef SDLMAME_MACOSX
+	if (renderer().uses_pixel_coords())
+	{
+		const osd_dim logical = get_size();
+		const osd_dim pixels = get_size_pixels();
+		if (logical.width() > 0 && logical.height() > 0 && pixels != logical)
+		{
+			x = int((int64_t(x) * pixels.width()) / logical.width());
+			y = int((int64_t(y) * pixels.height()) / logical.height());
+		}
+	}
+#endif
 	return renderer().xy_to_render_target(x, y, xt, yt);
 }
 
@@ -640,6 +695,9 @@ void sdl_window_info::complete_destroy()
 	show_pointer();
 	release_pointer();
 
+#ifdef SDLMAME_MACOSX
+	sync_fullscreen_flag();
+#endif
 	restore_fullscreen_before_destroy(platform_window(), fullscreen(), video_config.switchres, m_original_mode);
 
 	renderer_reset();
@@ -858,6 +916,7 @@ int sdl_window_info::complete_create()
 	// soft driver also used | SDL_WINDOW_INPUT_GRABBED | SDL_WINDOW_MOUSE_FOCUS
 #ifdef SDLMAME_MACOSX
 	const Uint32 fullscreen_flag = video_config.switchres ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_FULLSCREEN_DESKTOP;
+	m_extra_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
 #else
 	const Uint32 fullscreen_flag = SDL_WINDOW_FULLSCREEN;
 #endif
@@ -1246,6 +1305,25 @@ osd_dim sdl_window_info::get_size()
 	int w = 0; int h = 0;
 	SDL_GetWindowSize(platform_window(), &w, &h);
 	return osd_dim(w, h);
+}
+
+osd_dim sdl_window_info::get_size_pixels()
+{
+#ifdef SDLMAME_MACOSX
+	if (platform_window() != nullptr)
+	{
+		int w = 0; int h = 0;
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+		SDL_GetWindowSizeInPixels(platform_window(), &w, &h);
+#else
+		if (SDL_GetWindowFlags(platform_window()) & SDL_WINDOW_OPENGL)
+			SDL_GL_GetDrawableSize(platform_window(), &w, &h);
+#endif
+		if (w > 0 && h > 0)
+			return osd_dim(w, h);
+	}
+#endif
+	return get_size();
 }
 
 

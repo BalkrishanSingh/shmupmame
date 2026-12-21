@@ -53,10 +53,12 @@ public:
 	void hide_pointer() override;
 
 	virtual osd_dim get_size() override;
+	virtual osd_dim get_size_pixels() override;
 
 	int window_init();
 
 	void toggle_full_screen();
+	void sync_fullscreen_flag();
 	void modify_prescale(int dir);
 	void resize(int32_t width, int32_t height);
 	void notify_changed();
