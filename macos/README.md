@@ -11,7 +11,8 @@ Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.
 
 ## User data & portable mode
 - Default data directory: `~/Library/Application Support/ShmupMAME/`
-  - Put ROM `.zip` / `.7z` files in `roms/` (or drag them onto the window).
+  - Use **Add ROMs…** or drag ROM archives/folders onto the window; external folders or archives default to linking their folder in `ini/mame.ini` without copying, with an explicit copy option.
+  - Optional local previews: add your own PNGs under `snap/<shortname>.png` or `snap/<shortname>/0000.png`.
   - `Favorites` starts empty in the native launcher (since `Loop 2` has its own dedicated tab).
   - To edit `ini/mame.ini` directly (e.g. `glsl_shader_mame0 none`), pick **`Custom (mame.ini)`** in the sidebar.
 - **Portable mode:** create an empty `portable.txt` next to `ShmupMAME 6.0.app` to store data in that folder instead.

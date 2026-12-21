@@ -476,6 +476,205 @@ static NSArray<NSString *> *SMReadRomPaths(SMEnvironment env) {
     return paths;
 }
 
+static NSUInteger SMInlineCommentLocation(NSString *line) {
+    BOOL inQuotes = NO;
+    for (NSUInteger i = 0; i < line.length; i++) {
+        unichar c = [line characterAtIndex:i];
+        if (c == '"') {
+            inQuotes = !inQuotes;
+        } else if (c == '#' && !inQuotes) {
+            return i;
+        }
+    }
+    return NSNotFound;
+}
+
+static NSString *SMNormalizedRomPath(NSString *path, SMEnvironment env) {
+    NSString *normalized = [path stringByReplacingOccurrencesOfString:@"$HOME" withString:NSHomeDirectory()];
+    normalized = [normalized stringByExpandingTildeInPath];
+    if (![normalized hasPrefix:@"/"]) {
+        normalized = [env.dataPath stringByAppendingPathComponent:normalized];
+    }
+    return normalized.stringByStandardizingPath;
+}
+
+static NSString *SMFormatRomPath(NSString *path) {
+    if ([path containsString:@" "] || [path containsString:@"\t"] || [path containsString:@";"] || [path containsString:@"#"]) {
+        return [NSString stringWithFormat:@"\"%@\"", path];
+    }
+    return path;
+}
+
+static BOOL SMAddRomPathsToIni(SMEnvironment env, NSArray<NSString *> *paths, NSUInteger *addedCount, NSError **error) {
+    NSString *iniPath = [env.dataPath stringByAppendingPathComponent:@"ini/mame.ini"];
+    NSString *contents = [NSString stringWithContentsOfFile:iniPath encoding:NSUTF8StringEncoding error:error];
+    if (!contents) return NO;
+
+    NSString *newline = @"\n";
+    NSMutableArray<NSString *> *lines = [[contents componentsSeparatedByString:@"\n"] mutableCopy];
+    NSMutableArray<NSString *> *requestedPaths = [NSMutableArray array];
+    NSMutableSet<NSString *> *requestedSet = [NSMutableSet set];
+    NSMutableArray<NSString *> *orderedPaths = [NSMutableArray array];
+    NSMutableSet<NSString *> *existingSet = [NSMutableSet set];
+    NSString *defaultRoms = [env.dataPath stringByAppendingPathComponent:@"roms"].stringByStandardizingPath;
+    [requestedSet addObject:defaultRoms];
+    NSUInteger romLine = NSNotFound;
+    NSUInteger added = 0;
+
+    for (NSString *path in paths) {
+        NSString *normalized = path.stringByStandardizingPath;
+        if (normalized.length > 0 && ![requestedSet containsObject:normalized]) {
+            [requestedSet addObject:normalized];
+            [requestedPaths addObject:normalized];
+        }
+    }
+
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSString *rawLine = lines[i];
+        NSUInteger commentLocation = SMInlineCommentLocation(rawLine);
+        NSString *activeLine = [rawLine substringToIndex:(commentLocation == NSNotFound ? rawLine.length : commentLocation)];
+        NSString *trimmed = [activeLine stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSRange whitespace = [trimmed rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (whitespace.location == NSNotFound ||
+            ![[trimmed substringToIndex:whitespace.location] isEqualToString:@"rompath"]) {
+            continue;
+        }
+
+        romLine = i;
+        NSUInteger leading = [activeLine rangeOfCharacterFromSet:[[NSCharacterSet whitespaceAndNewlineCharacterSet] invertedSet]].location;
+        NSUInteger valueStart = leading + whitespace.location + 1;
+        while (valueStart < activeLine.length &&
+               [[NSCharacterSet whitespaceCharacterSet] characterIsMember:[activeLine characterAtIndex:valueStart]]) {
+            valueStart++;
+        }
+        NSString *rawValue = valueStart < activeLine.length ? [activeLine substringFromIndex:valueStart] : @"";
+        NSString *value = [rawValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSUInteger trailingLength = rawValue.length - [rawValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length;
+        NSString *trailingWhitespace = trailingLength > 0 ? [rawValue substringFromIndex:rawValue.length - trailingLength] : @"";
+
+        if ([value hasPrefix:@"\""] && [value hasSuffix:@"\""] && value.length >= 2) {
+            NSString *inner = [value substringWithRange:NSMakeRange(1, value.length - 2)];
+            if (![inner containsString:@"\""]) value = inner;
+        }
+        for (NSString *part in SMSplitSemicolonRespectingQuotes(value)) {
+            NSString *entry = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if ([entry hasPrefix:@"\""] && [entry hasSuffix:@"\""] && entry.length >= 2) {
+                entry = [entry substringWithRange:NSMakeRange(1, entry.length - 2)];
+            }
+            if (entry.length == 0) continue;
+            NSString *normalized = SMNormalizedRomPath(entry, env);
+            if (![existingSet containsObject:normalized]) {
+                [existingSet addObject:normalized];
+                [orderedPaths addObject:normalized];
+            }
+        }
+
+        break;
+    }
+
+    if (romLine != NSNotFound) {
+        NSMutableArray<NSString *> *formatted = [NSMutableArray array];
+        for (NSString *path in orderedPaths) [formatted addObject:SMFormatRomPath(path)];
+        for (NSString *requested in requestedPaths) {
+            if (![existingSet containsObject:requested]) {
+                [existingSet addObject:requested];
+                [formatted addObject:SMFormatRomPath(requested)];
+                if (requested.length > 0) added++;
+            }
+        }
+        NSString *rawLine = lines[romLine];
+        NSUInteger commentLocation = SMInlineCommentLocation(rawLine);
+        NSString *activeLine = [rawLine substringToIndex:(commentLocation == NSNotFound ? rawLine.length : commentLocation)];
+        NSString *trimmed = [activeLine stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSRange whitespace = [trimmed rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSUInteger leading = [activeLine rangeOfCharacterFromSet:[[NSCharacterSet whitespaceAndNewlineCharacterSet] invertedSet]].location;
+        NSUInteger valueStart = leading + whitespace.location + 1;
+        while (valueStart < activeLine.length &&
+               [[NSCharacterSet whitespaceCharacterSet] characterIsMember:[activeLine characterAtIndex:valueStart]]) {
+            valueStart++;
+        }
+        NSString *rawValue = valueStart < activeLine.length ? [activeLine substringFromIndex:valueStart] : @"";
+        NSUInteger trailingLength = rawValue.length - [rawValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length;
+        NSString *trailingWhitespace = trailingLength > 0 ? [rawValue substringFromIndex:rawValue.length - trailingLength] : @"";
+        NSString *prefix = [rawLine substringToIndex:valueStart];
+        NSString *suffix = [NSString stringWithFormat:@"%@%@", trailingWhitespace,
+                            commentLocation == NSNotFound ? @"" : [rawLine substringFromIndex:commentLocation]];
+        lines[romLine] = [NSString stringWithFormat:@"%@%@%@", prefix, [formatted componentsJoinedByString:@";"], suffix];
+    }
+
+    if (romLine == NSNotFound) {
+        NSMutableArray<NSString *> *formatted = [NSMutableArray arrayWithObject:SMFormatRomPath(defaultRoms)];
+        for (NSString *path in orderedPaths) [formatted addObject:SMFormatRomPath(path)];
+        for (NSString *requested in requestedPaths) {
+            if (![existingSet containsObject:requested]) {
+                [existingSet addObject:requested];
+                [formatted addObject:SMFormatRomPath(requested)];
+                if (requested.length > 0) added++;
+            }
+        }
+        NSString *newLine = [NSString stringWithFormat:@"rompath             %@", [formatted componentsJoinedByString:@";"]];
+        if (lines.count == 1 && lines[0].length == 0) {
+            lines[0] = newLine;
+        } else if (lines.lastObject.length == 0) {
+            [lines insertObject:newLine atIndex:lines.count - 1];
+        } else {
+            [lines addObject:newLine];
+        }
+    }
+
+    NSString *updated = [lines componentsJoinedByString:newline];
+    if (![contents hasSuffix:@"\n"] && [updated hasSuffix:newline]) {
+        updated = [updated substringToIndex:updated.length - newline.length];
+    }
+    BOOL success = [updated writeToFile:iniPath atomically:YES encoding:NSUTF8StringEncoding error:error];
+    if (success && addedCount) *addedCount = added;
+    return success;
+}
+
+static NSDictionary<NSString *, NSString *> *SMParseRomVerificationOutput(NSString *output) {
+    NSMutableDictionary<NSString *, NSString *> *issues = [NSMutableDictionary dictionary];
+    NSRegularExpression *setRegex = [NSRegularExpression regularExpressionWithPattern:@"^\\s*romset\\s+(\\S+).*\\bis\\s+(good|bad|best available)\\b"
+                                                                               options:NSRegularExpressionCaseInsensitive
+                                                                                 error:nil];
+    NSRegularExpression *missingSetRegex = [NSRegularExpression regularExpressionWithPattern:@"^\\s*romset\\s+(\\S+).*NOT FOUND"
+                                                                                       options:NSRegularExpressionCaseInsensitive
+                                                                                         error:nil];
+    NSRegularExpression *missingRomRegex = [NSRegularExpression regularExpressionWithPattern:@"^\\s*rom\\s+(\\S+).*NOT FOUND"
+                                                                                       options:NSRegularExpressionCaseInsensitive
+                                                                                         error:nil];
+    NSString *currentSet = nil;
+    NSString *missingDevice = nil;
+    for (NSString *line in [output componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSTextCheckingResult *match = [setRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+        if (match) {
+            currentSet = [[line substringWithRange:[match rangeAtIndex:1]] lowercaseString];
+            missingDevice = nil;
+            NSString *state = [[line substringWithRange:[match rangeAtIndex:2]] lowercaseString];
+            if ([state isEqualToString:@"bad"]) issues[currentSet] = @"ROM set verification failed";
+            else issues[currentSet] = @"";
+            continue;
+        }
+        if (currentSet.length == 0 || [line rangeOfString:@"NOT FOUND" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+
+        NSTextCheckingResult *missingSet = [missingSetRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+        if (missingSet) {
+            missingDevice = [[line substringWithRange:[missingSet rangeAtIndex:1]] lowercaseString];
+            issues[currentSet] = [NSString stringWithFormat:@"missing %@", missingDevice];
+            continue;
+        }
+        NSTextCheckingResult *missingRom = [missingRomRegex firstMatchInString:line options:0 range:NSMakeRange(0, line.length)];
+        if (missingRom) {
+            NSString *filename = [line substringWithRange:[missingRom rangeAtIndex:1]];
+            if (missingDevice.length > 0 && ![missingDevice isEqualToString:currentSet]) {
+                issues[currentSet] = [NSString stringWithFormat:@"missing %@ (%@)", filename, missingDevice];
+            } else {
+                issues[currentSet] = [NSString stringWithFormat:@"missing %@", filename];
+            }
+        }
+    }
+    return issues;
+}
+
 // Lossless parser/writer for MAME's fixed 16-line ui/favorites.ini record format
 // (see src/frontend/mame/ui/inifile.cpp:576-591). Preserves unknown & software-list records verbatim.
 @interface SMFavoritesStore : NSObject
@@ -799,6 +998,7 @@ static BOOL SMURLsContainImportableItem(NSArray<NSURL *> *urls) {
 
 @interface SMGameCellView : NSTableCellView
 @property (nonatomic, strong) NSView *dotView;
+@property (nonatomic, strong) NSImageView *snapshotView;
 @property (nonatomic, strong) NSStackView *textStack;
 @property (nonatomic, strong) NSTextField *titleLabel;
 @property (nonatomic, strong) NSTextField *subLabel;
@@ -806,6 +1006,9 @@ static BOOL SMURLsContainImportableItem(NSArray<NSURL *> *urls) {
 @property (nonatomic, strong) NSButton *favBtn;
 @property (nonatomic, strong) NSButton *playBtn;
 @property (nonatomic, strong) NSTextField *missingLabel;
+@property (nonatomic, strong) NSLayoutConstraint *textLeadingToDot;
+@property (nonatomic, strong) NSLayoutConstraint *dotLeadingToCell;
+@property (nonatomic, strong) NSLayoutConstraint *dotLeadingToSnapshot;
 @property (nonatomic, strong) NSLayoutConstraint *textTrailingToBadge;
 @property (nonatomic, strong) NSLayoutConstraint *textTrailingToFav;
 @end
@@ -1147,6 +1350,8 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
 @property (nonatomic, strong) NSMutableArray<SMGame *> *allGames;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SMGame *> *gamesByName;
 @property (nonatomic, strong) NSSet<NSString *> *biosNames;
+@property (nonatomic, strong) NSSet<NSString *> *ownedRomArchives;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *romVerificationIssues;
 @property (nonatomic, strong) NSMutableArray<SMGame *> *filteredGames;
 @property (nonatomic, strong) NSMutableArray<NSString *> *recentNames;
 @property (nonatomic, strong) NSMutableDictionary *settings;
@@ -1158,6 +1363,10 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
 @property (nonatomic, strong) NSTask *activeGameTask;
 @property (nonatomic, assign) BOOL userTerminatedGame;
 @property (nonatomic, assign) NSInteger hoveredRow;
+@property (nonatomic, assign) NSInteger snapshotSelectedRow;
+- (void)beginRomVerificationForGeneration:(NSUInteger)generation;
+- (void)linkRomURLs:(NSArray<NSURL *> *)urls previousPlayable:(NSUInteger)previousPlayable;
+- (void)copyRomURLs:(NSArray<NSURL *> *)urls previousPlayable:(NSUInteger)previousPlayable;
 @end
 
 @implementation SMAppDelegate
@@ -1168,12 +1377,14 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         _allGames = [NSMutableArray array];
         _gamesByName = [NSMutableDictionary dictionary];
         _biosNames = [NSSet set];
+        _ownedRomArchives = [NSSet set];
         _filteredGames = [NSMutableArray array];
         _recentNames = [NSMutableArray array];
         _filterRows = [NSMutableArray array];
         _settings = [NSMutableDictionary dictionary];
         _filterMode = SMFilterAvailable;
         _hoveredRow = -1;
+        _snapshotSelectedRow = -1;
         _hasBgfx = [[NSFileManager defaultManager] fileExistsAtPath:[env.resourcesPath stringByAppendingPathComponent:@"bgfx"]];
     }
     return self;
@@ -1406,6 +1617,162 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     return owned;
 }
 
+- (NSDictionary *)romArchiveInventoryForEnvironment:(SMEnvironment)env {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSDictionary *> *archives = [NSMutableArray array];
+    for (NSString *dir in SMReadRomPaths(env)) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) continue;
+        NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:dir error:nil];
+        for (NSString *entry in entries) {
+            if ([entry hasPrefix:@"."]) continue;
+            NSString *ext = entry.pathExtension.lowercaseString;
+            if (![ext isEqualToString:@"zip"] && ![ext isEqualToString:@"7z"]) continue;
+            NSURL *url = [[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:entry]] URLByResolvingSymlinksInPath];
+            NSNumber *isRegular = nil;
+            if (![url getResourceValue:&isRegular forKey:NSURLIsRegularFileKey error:nil] || !isRegular.boolValue) continue;
+            NSDictionary *attributes = [fm attributesOfItemAtPath:url.path error:nil];
+            unsigned long long size = [attributes fileSize];
+            NSString *name = entry.stringByDeletingPathExtension.lowercaseString;
+            NSString *path = url.path.stringByStandardizingPath;
+            [archives addObject:@{
+                @"name": name,
+                @"path": path,
+                @"size": @(size),
+                @"mtime": @([[attributes fileModificationDate] timeIntervalSince1970])
+            }];
+        }
+    }
+    [archives sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"path"] compare:b[@"path"]];
+    }];
+    return @{@"archives": archives};
+}
+
+- (NSString *)romVerificationIssueForGame:(SMGame *)game {
+    if (!game.available || !self.romVerificationIssues) return nil;
+    NSString *cursor = game.name;
+    NSInteger guard = 0;
+    while (cursor.length > 0 && guard < 8) {
+        NSString *name = cursor.lowercaseString;
+        NSString *issue = self.romVerificationIssues[name];
+        if (issue.length > 0) return issue;
+        if ([self.ownedRomArchives containsObject:name]) {
+            return nil;
+        }
+        SMGame *parent = self.gamesByName[cursor];
+        if (!parent) break;
+        cursor = parent.cloneOf.length > 0 ? parent.cloneOf : parent.romOf;
+        guard++;
+    }
+    return nil;
+}
+
+- (void)beginRomVerificationForGeneration:(NSUInteger)generation {
+    SMEnvironment env = self.env;
+    NSMutableArray<NSString *> *availableNames = [NSMutableArray array];
+    for (SMGame *game in self.allGames) {
+        if (game.available) [availableNames addObject:game.name.lowercaseString];
+    }
+    [availableNames sortUsingSelector:@selector(compare:)];
+    NSArray<NSString *> *namesToVerify = [availableNames copy];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *inventory = [weakSelf romArchiveInventoryForEnvironment:env];
+        NSArray<NSDictionary *> *archives = inventory[@"archives"] ?: @[];
+        NSArray<NSString *> *romPaths = SMReadRomPaths(env);
+        NSString *stamp = [weakSelf binaryStamp] ?: @"";
+        NSMutableArray<NSString *> *normalizedRomPaths = [NSMutableArray arrayWithCapacity:romPaths.count];
+        for (NSString *path in romPaths) [normalizedRomPaths addObject:path.stringByStandardizingPath];
+        NSDictionary *fingerprint = @{
+            @"binary": stamp,
+            @"rompaths": normalizedRomPaths,
+            @"archives": archives,
+            @"available": namesToVerify
+        };
+        NSData *fingerprintData = [NSJSONSerialization dataWithJSONObject:fingerprint options:NSJSONWritingSortedKeys error:nil];
+        NSString *cacheKey = [fingerprintData base64EncodedStringWithOptions:0] ?: @"";
+        NSString *cachePath = [[env.dataPath stringByAppendingPathComponent:@"cache"] stringByAppendingPathComponent:@"rom-verify.json"];
+        NSData *cacheData = [NSData dataWithContentsOfFile:cachePath];
+        id cachedObject = cacheData ? [NSJSONSerialization JSONObjectWithData:cacheData options:0 error:nil] : nil;
+        NSDictionary *issues = nil;
+        BOOL cacheHit = NO;
+        BOOL cacheable = stamp.length > 0;
+        if ([cachedObject isKindOfClass:[NSDictionary class]] &&
+            [cachedObject[@"key"] isEqualToString:cacheKey] &&
+            [cachedObject[@"issues"] isKindOfClass:[NSDictionary class]]) {
+            issues = cachedObject[@"issues"];
+            cacheHit = YES;
+        }
+
+        NSArray<NSString *> *names = namesToVerify;
+        if (!issues && names.count > 0) {
+            NSTask *task = [[NSTask alloc] init];
+            task.executableURL = [NSURL fileURLWithPath:env.mameBinaryPath];
+            task.currentDirectoryURL = [NSURL fileURLWithPath:env.dataPath];
+            NSMutableArray<NSString *> *args = [SMBaseMameArgs(env) mutableCopy];
+            [args addObjectsFromArray:@[@"-rompath", [romPaths componentsJoinedByString:@";"], @"-verifyroms"]];
+            [args addObjectsFromArray:names];
+            task.arguments = args;
+
+            NSPipe *outputPipe = [NSPipe pipe];
+            task.standardOutput = outputPipe;
+            task.standardError = outputPipe;
+            NSError *launchError = nil;
+            if ([task launchAndReturnError:&launchError]) {
+                NSData *outputData = [outputPipe.fileHandleForReading readDataToEndOfFile];
+                [task waitUntilExit];
+                NSString *output = [[NSString alloc] initWithData:outputData encoding:NSUTF8StringEncoding];
+                if (!output) output = [[NSString alloc] initWithData:outputData encoding:NSISOLatin1StringEncoding];
+                NSMutableDictionary *parsed = [SMParseRomVerificationOutput(output ?: @"") mutableCopy];
+                if (!parsed) parsed = [NSMutableDictionary dictionary];
+                if (task.terminationReason != NSTaskTerminationReasonExit) {
+                    for (NSString *name in names) parsed[name] = @"ROM verification did not finish";
+                    cacheable = NO;
+                } else if (parsed.count == 0) {
+                    for (NSString *name in names) parsed[name] = @"Could not parse ROM verification output";
+                    cacheable = NO;
+                }
+                for (NSString *name in names) {
+                    if ([parsed[name] isEqualToString:@""]) [parsed removeObjectForKey:name];
+                }
+                issues = parsed;
+            } else {
+                cacheable = NO;
+                NSMutableDictionary *failed = [NSMutableDictionary dictionary];
+                for (NSString *name in names) {
+                    failed[name] = launchError.localizedDescription ?: @"ROM verification could not start";
+                }
+                issues = failed;
+            }
+        }
+        if (!issues) issues = @{};
+
+        if (!cacheHit && cacheable && fingerprintData.length > 0) {
+            NSDictionary *cachePayload = @{@"key": cacheKey, @"issues": issues};
+            NSData *json = [NSJSONSerialization dataWithJSONObject:cachePayload options:0 error:nil];
+            if (json) {
+                [[NSFileManager defaultManager] createDirectoryAtPath:[cachePath stringByDeletingLastPathComponent]
+                                          withIntermediateDirectories:YES
+                                                           attributes:nil
+                                                                error:nil];
+                [json writeToFile:cachePath atomically:YES];
+            }
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || generation != self.rescanGeneration) return;
+            self.romVerificationIssues = issues;
+            [self.tableView reloadData];
+            NSUInteger incomplete = issues.count;
+            if (incomplete > 0) {
+                [self updateStatusLine:[NSString stringWithFormat:@"ROM verification found %lu incomplete set%@", (unsigned long)incomplete, incomplete == 1 ? @"" : @"s"]];
+            }
+        });
+    });
+}
+
 - (BOOL)isRomAvailableForGame:(SMGame *)game ownedArchives:(NSSet<NSString *> *)owned {
     if ([owned containsObject:game.name.lowercaseString]) return YES;
     // Walk cloneof (and non-BIOS romof) ancestors so Loop 2 hacks and merged clones unlock when parent ROM exists.
@@ -1450,6 +1817,9 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
 - (void)applyCatalogPayload:(NSDictionary *)payload ownedArchives:(NSSet<NSString *> *)owned pickInitial:(BOOL)pickInitial {
     NSArray<NSDictionary *> *raw = payload[@"machines"] ?: @[];
     self.biosNames = [NSSet setWithArray:(payload[@"bios"] ?: @[])];
+    self.ownedRomArchives = owned;
+    self.romVerificationIssues = nil;
+    NSUInteger verificationGeneration = ++self.rescanGeneration;
     NSSet<NSString *> *favs = [self.favoritesStore systemShortNames] ?: [NSSet set];
 
     [self.allGames removeAllObjects];
@@ -1515,6 +1885,7 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     [self updateFilterCounts];
     [self updateEmptyBannerWithAvailableCount:availableCount];
     [self applyFiltersResettingSelection:YES];
+    [self beginRomVerificationForGeneration:verificationGeneration];
 }
 
 - (void)rescanAvailabilityAndFavorites {
@@ -1533,6 +1904,8 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || gen != self.rescanGeneration) return;
             self.favoritesStore = favStore;
+            self.ownedRomArchives = owned;
+            self.romVerificationIssues = nil;
             NSUInteger availableCount = 0;
             for (SMGame *g in self.allGames) {
                 g.favorite = [favs containsObject:g.name];
@@ -1545,6 +1918,7 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
             [self updateFilterCounts];
             [self updateEmptyBannerWithAvailableCount:availableCount];
             [self applyFiltersResettingSelection:NO];
+            [self beginRomVerificationForGeneration:gen];
             if (completion) completion(availableCount);
         });
     });
@@ -2125,7 +2499,7 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         SMMakeSidebarLinkButton(@"Open ROMs Folder", @"folder.fill", nil, self, @selector(openRomsFolder:)),
         SMMakeSidebarLinkButton(@"Open Data Folder", @"gearshape.fill", nil, self, @selector(openDataFolder:)),
     ];
-    actions[0].toolTip = @"Copy .zip or .7z ROM archives into your library (⌘O).";
+    actions[0].toolTip = @"Link a ROM folder without copying, or copy archives into your library (⌘O).";
     NSMutableArray<SMSidebarLinkButton *> *linkBtns = [NSMutableArray array];
     for (NSButton *b in actions) {
         if ([b isKindOfClass:[SMSidebarLinkButton class]]) [linkBtns addObject:(SMSidebarLinkButton *)b];
@@ -2514,6 +2888,30 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     [self clearHoveredRow];
 }
 
+- (NSString *)snapshotPathForGame:(SMGame *)game {
+    NSString *snapDir = [self.env.dataPath stringByAppendingPathComponent:@"snap"];
+    NSString *direct = [snapDir stringByAppendingPathComponent:[game.name stringByAppendingPathExtension:@"png"]];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:direct]) return direct;
+    NSString *standard = [[snapDir stringByAppendingPathComponent:game.name] stringByAppendingPathComponent:@"0000.png"];
+    return [[NSFileManager defaultManager] fileExistsAtPath:standard] ? standard : nil;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    (void)notification;
+    NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+    if (self.snapshotSelectedRow >= 0 && self.snapshotSelectedRow < self.tableView.numberOfRows) {
+        [rows addIndex:(NSUInteger)self.snapshotSelectedRow];
+    }
+    NSInteger selected = self.tableView.selectedRow;
+    if (selected >= 0 && selected < self.tableView.numberOfRows) {
+        [rows addIndex:(NSUInteger)selected];
+    }
+    self.snapshotSelectedRow = selected;
+    if (rows.count > 0) {
+        [self.tableView reloadDataForRowIndexes:rows columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+    }
+}
+
 - (NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row {
     (void)row;
     NSString *ident = @"GameRow";
@@ -2560,7 +2958,20 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         cell.dotView.wantsLayer = YES;
         cell.dotView.layer.cornerRadius = 4.0;
         cell.dotView.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.dotView setAccessibilityElement:YES];
+        [cell.dotView setAccessibilityRole:NSAccessibilityStaticTextRole];
         [cell addSubview:cell.dotView];
+
+        cell.snapshotView = [[NSImageView alloc] init];
+        cell.snapshotView.imageScaling = NSImageScaleProportionallyUpOrDown;
+        cell.snapshotView.wantsLayer = YES;
+        cell.snapshotView.layer.cornerRadius = 4.0;
+        cell.snapshotView.layer.masksToBounds = YES;
+        cell.snapshotView.hidden = YES;
+        cell.snapshotView.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.snapshotView setAccessibilityElement:YES];
+        [cell.snapshotView setAccessibilityRole:NSAccessibilityImageRole];
+        [cell addSubview:cell.snapshotView];
 
         cell.titleLabel = SMMakeLabel(@"", 13.5, NSFontWeightSemibold, [NSColor whiteColor]);
         cell.subLabel = SMMakeLabel(@"", 11.5, NSFontWeightRegular, [NSColor secondaryLabelColor]);
@@ -2617,16 +3028,24 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         cell.missingLabel.alignment = NSTextAlignmentRight;
         [cell addSubview:cell.missingLabel];
 
+        cell.dotLeadingToCell = [cell.dotView.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:26];
+        cell.dotLeadingToSnapshot = [cell.dotView.leadingAnchor constraintEqualToAnchor:cell.snapshotView.trailingAnchor constant:6];
+        cell.textLeadingToDot = [cell.textStack.leadingAnchor constraintEqualToAnchor:cell.dotView.trailingAnchor constant:12];
         cell.textTrailingToBadge = [cell.textStack.trailingAnchor constraintLessThanOrEqualToAnchor:cell.loopBadge.leadingAnchor constant:-10];
         cell.textTrailingToFav = [cell.textStack.trailingAnchor constraintLessThanOrEqualToAnchor:cell.favBtn.leadingAnchor constant:-10];
 
         [NSLayoutConstraint activateConstraints:@[
-            [cell.dotView.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:26],
+            cell.dotLeadingToCell,
             [cell.dotView.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
             [cell.dotView.widthAnchor constraintEqualToConstant:8],
             [cell.dotView.heightAnchor constraintEqualToConstant:8],
 
-            [cell.textStack.leadingAnchor constraintEqualToAnchor:cell.dotView.trailingAnchor constant:12],
+            [cell.snapshotView.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:16],
+            [cell.snapshotView.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+            [cell.snapshotView.widthAnchor constraintEqualToConstant:40],
+            [cell.snapshotView.heightAnchor constraintEqualToConstant:40],
+
+            cell.textLeadingToDot,
             [cell.textStack.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
 
             [cell.titleLabel.widthAnchor constraintLessThanOrEqualToAnchor:cell.textStack.widthAnchor],
@@ -2651,14 +3070,36 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         ]];
     }
 
-    if (game.available) {
+    NSString *verificationIssue = [self romVerificationIssueForGame:game];
+    if (game.available && verificationIssue.length > 0) {
+        cell.dotView.layer.backgroundColor = [NSColor colorWithCalibratedRed:1.0 green:0.66 blue:0.20 alpha:1.0].CGColor;
+        cell.dotView.layer.borderWidth = 0.0;
+        cell.dotView.toolTip = [NSString stringWithFormat:@"Archive present, but verification failed: %@", verificationIssue];
+        [cell.dotView setAccessibilityLabel:[NSString stringWithFormat:@"ROM archive present, verification failed: %@", verificationIssue]];
+    } else if (game.available && self.romVerificationIssues) {
         cell.dotView.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.25 green:0.85 blue:0.48 alpha:1.0].CGColor;
         cell.dotView.layer.borderWidth = 0.0;
+        cell.dotView.toolTip = @"Verified OK / best available";
+        [cell.dotView setAccessibilityLabel:@"Verified OK / best available"];
+    } else if (game.available) {
+        cell.dotView.layer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.45].CGColor;
+        cell.dotView.layer.borderWidth = 0.0;
+        cell.dotView.toolTip = @"ROM archive present; verification is in progress";
+        [cell.dotView setAccessibilityLabel:@"ROM archive present; verification is in progress"];
     } else {
         cell.dotView.layer.backgroundColor = [NSColor clearColor].CGColor;
         cell.dotView.layer.borderWidth = 1.25;
         cell.dotView.layer.borderColor = [NSColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        cell.dotView.toolTip = @"ROM set not found";
+        [cell.dotView setAccessibilityLabel:@"ROM set not found"];
     }
+
+    NSString *snapshotPath = (self.tableView.selectedRow == row) ? [self snapshotPathForGame:game] : nil;
+    cell.snapshotView.image = snapshotPath ? [[NSImage alloc] initWithContentsOfFile:snapshotPath] : nil;
+    cell.snapshotView.hidden = cell.snapshotView.image == nil;
+    [cell.snapshotView setAccessibilityLabel:snapshotPath ? [NSString stringWithFormat:@"Snapshot for %@", game.title] : @""];
+    cell.dotLeadingToCell.active = cell.snapshotView.image == nil;
+    cell.dotLeadingToSnapshot.active = cell.snapshotView.image != nil;
 
     cell.titleLabel.stringValue = game.title;
     cell.titleLabel.textColor = game.available ? [NSColor whiteColor] : [NSColor colorWithWhite:1.0 alpha:0.82];
@@ -2668,6 +3109,7 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     NSString *mfg = game.displayManufacturer.length > 0 ? game.displayManufacturer : game.manufacturer;
     if (mfg.length > 0) [meta addObject:mfg];
     [meta addObject:(game.vertical ? @"TATE" : @"HORI")];
+    if (verificationIssue.length > 0) [meta addObject:verificationIssue];
     if (!game.available && game.cloneOf.length > 0 && game.loop2) {
         NSString *grandparent = [self grandparentRomNameForGame:game];
         if (grandparent.length > 0) {
@@ -3148,8 +3590,8 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
 - (void)addRomsClicked:(id)sender {
     (void)sender;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.title = @"Add ROM Archives";
-    panel.prompt = @"Add to Library";
+    panel.title = @"Add ROMs";
+    panel.prompt = @"Add ROMs";
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = YES;
     panel.allowsMultipleSelection = YES;
@@ -3170,12 +3612,104 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         return NO;
     }
 
+    NSString *romsDir = [[self.env.dataPath stringByAppendingPathComponent:@"roms"] stringByStandardizingPath];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL hasFolder = NO;
+    BOOL hasExternalItem = NO;
+    for (NSURL *url in urls) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:url.path isDirectory:&isDir]) continue;
+        hasFolder = hasFolder || isDir;
+        NSString *itemPath = url.path.stringByStandardizingPath;
+        if (!isDir) itemPath = [itemPath stringByDeletingLastPathComponent];
+        BOOL insideRomLibrary = [itemPath isEqualToString:romsDir] ||
+                                [itemPath hasPrefix:[romsDir stringByAppendingString:@"/"]];
+        if (!insideRomLibrary) hasExternalItem = YES;
+    }
+
     NSUInteger prevPlayable = 0;
     for (SMGame *g in self.allGames) {
         if (g.available) prevPlayable++;
     }
-    [self updateStatusLine:@"Importing ROM archives…"];
 
+    if (hasExternalItem) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleInformational;
+        alert.messageText = @"Add ROMs without duplicating storage?";
+        alert.informativeText = @"Linking adds the selected ROM folder(s) to MAME's rompath. Choose Copy Into Library only if you want another copy in ShmupMAME's data folder.";
+        [alert addButtonWithTitle:@"Link Folder (No Copy)"];
+        [alert addButtonWithTitle:@"Copy Into Library"];
+        [alert addButtonWithTitle:@"Cancel"];
+        [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+            if (response == NSAlertFirstButtonReturn) {
+                [self linkRomURLs:urls previousPlayable:prevPlayable];
+            } else if (response == NSAlertSecondButtonReturn) {
+                [self copyRomURLs:urls previousPlayable:prevPlayable];
+            } else {
+                [self updateStatusLine:@"ROM import cancelled"];
+            }
+        }];
+        return YES;
+    }
+
+    if (hasFolder) {
+        [self linkRomURLs:urls previousPlayable:prevPlayable];
+    } else {
+        [self copyRomURLs:urls previousPlayable:prevPlayable];
+    }
+    return YES;
+}
+
+- (NSArray<NSString *> *)romFolderPathsForURLs:(NSArray<NSURL *> *)urls {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSURL *url in urls) {
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:url.path isDirectory:&isDir]) continue;
+        NSString *path = isDir ? url.path : url.path.stringByDeletingLastPathComponent;
+        path = path.stringByStandardizingPath;
+        if (![seen containsObject:path]) {
+            [seen addObject:path];
+            [paths addObject:path];
+        }
+    }
+    return paths;
+}
+
+- (void)linkRomURLs:(NSArray<NSURL *> *)urls previousPlayable:(NSUInteger)previousPlayable {
+    NSArray<NSString *> *paths = [self romFolderPathsForURLs:urls];
+    [self updateStatusLine:@"Linking ROM folders…"];
+    __weak typeof(self) weakSelf = self;
+    SMEnvironment env = self.env;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSUInteger added = 0;
+        NSError *writeError = nil;
+        BOOL success = SMAddRomPathsToIni(env, paths, &added, &writeError);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            if (!success) {
+                NSString *detail = writeError.localizedDescription ?: @"Unknown file error";
+                [self updateStatusLine:[NSString stringWithFormat:@"Could not update ini/mame.ini: %@", detail]];
+                return;
+            }
+            [self rescanAvailabilityAndFavoritesWithCompletion:^(NSUInteger playable) {
+                NSInteger delta = (NSInteger)playable - (NSInteger)previousPlayable;
+                NSString *folderText = [NSString stringWithFormat:@"Linked %lu ROM folder%@", (unsigned long)added, added == 1 ? @"" : @"s"];
+                if (added == 0) folderText = @"ROM folders already linked";
+                if (delta > 0) {
+                    [self updateStatusLine:[NSString stringWithFormat:@"%@ · %ld game%@ unlocked", folderText, (long)delta, delta == 1 ? @"" : @"s"]];
+                } else {
+                    [self updateStatusLine:[NSString stringWithFormat:@"%@ · %lu playable game%@", folderText, (unsigned long)playable, playable == 1 ? @"" : @"s"]];
+                }
+            }];
+        });
+    });
+}
+
+- (void)copyRomURLs:(NSArray<NSURL *> *)urls previousPlayable:(NSUInteger)previousPlayable {
+    [self updateStatusLine:@"Copying ROM archives into the library…"];
     __weak typeof(self) weakSelf = self;
     NSString *destDir = [self.env.dataPath stringByAppendingPathComponent:@"roms"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -3257,23 +3791,22 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
             [self rescanAvailabilityAndFavoritesWithCompletion:^(NSUInteger newPlayable) {
-                NSInteger delta = (NSInteger)newPlayable - (NSInteger)prevPlayable;
+                NSInteger delta = (NSInteger)newPlayable - (NSInteger)previousPlayable;
                 if (copied == 0 && failed == 0) {
-                    [self updateStatusLine:@"No new .zip/.7z ROM archives were added"];
+                    [self updateStatusLine:@"No new .zip/.7z ROM archives were copied"];
                 } else if (delta > 0) {
-                    [self updateStatusLine:[NSString stringWithFormat:@"Added %lu archive%@ (%ld game%@ unlocked)%@",
+                    [self updateStatusLine:[NSString stringWithFormat:@"Copied %lu archive%@ (%ld game%@ unlocked)%@",
                                             (unsigned long)copied, copied == 1 ? @"" : @"s",
                                             (long)delta, delta == 1 ? @"" : @"s",
                                             failed > 0 ? [NSString stringWithFormat:@" · %lu failed", (unsigned long)failed] : @""]];
                 } else {
-                    [self updateStatusLine:[NSString stringWithFormat:@"Added %lu archive%@ (no new games matched — check MAME shortnames)%@",
+                    [self updateStatusLine:[NSString stringWithFormat:@"Copied %lu archive%@ (no new games matched — check MAME shortnames)%@",
                                             (unsigned long)copied, copied == 1 ? @"" : @"s",
                                             failed > 0 ? [NSString stringWithFormat:@" · %lu failed", (unsigned long)failed] : @""]];
                 }
             }];
         });
     });
-    return YES;
 }
 
 @end
