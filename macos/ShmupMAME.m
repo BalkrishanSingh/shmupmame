@@ -1,5 +1,5 @@
 // license:BSD-3-Clause
-// Native macOS AppKit library browser and launcher for ShmupMAME 6.0.1.
+// Native macOS AppKit library browser and launcher for ShmupMAME.
 // Keeps the .app bundle clean & read-only, stores user ROMs/saves/configs in
 // ~/Library/Application Support/ShmupMAME (or next to the .app when portable.txt
 // is present), and provides a crisp Retina dark-mode UI with one-click launching.
@@ -18,7 +18,7 @@ static NSString *SMAppDisplayName(void) {
     if ([ver isKindOfClass:[NSString class]] && ver.length > 0) {
         return [NSString stringWithFormat:@"ShmupMAME %@", ver];
     }
-    return @"ShmupMAME 6.0.1";
+    return @"ShmupMAME";
 }
 
 static NSString *const kAppSubtitle = @"MAME 0.289 · Apple Silicon";

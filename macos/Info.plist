@@ -13,14 +13,12 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>ShmupMAME 6.0.1</string>
+    <string>ShmupMAME</string>
     <key>CFBundleDisplayName</key>
-    <string>ShmupMAME 6.0.1</string>
+    <string>ShmupMAME</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>6.0.1</string>
-    <key>CFBundleVersion</key>
     <string>6.0.1</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.games</string>

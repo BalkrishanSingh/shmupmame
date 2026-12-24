@@ -39,11 +39,11 @@ Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0.1** (MAME 
 
 ## Launcher defaults
 
-**Left Shift** is the stock Player 1 Button 1 autofire key. The upstream Autofire plugin must be enabled. It chooses the correct input port and keeps its usual two frames on, two frames off. A saved `autofire/<shortname>.cfg` takes priority, including an empty list that disables autofire for one game.
+**Left Shift** is the stock Player 1 Button 1 autofire key. The upstream Autofire plugin must be enabled. It chooses the correct input port and keeps its usual two frames on, two frames off. Existing per-game bindings in `autofire/<shortname>.cfg` take priority. An empty list disables autofire for that game.
 
 **TATE menus** follow the rotation selected under **Tab → Video Options → Screen → Rotate**. The helper leaves the saved game rotation alone.
 
-For other controllers or a stationary display, open **Open Data Folder → ini → macos.ini**. The launcher copies this file only if missing and reads it on each game launch. Set `rotate_menus 0` to keep menus upright. To add a second autofire button, add a line like `autofire_extra JOYCODE_1_SLIDER2_NEG_SWITCH` using the input token for your controller. This adds a separate entry under **Tab → Plugin Options → Autofire** for games without saved bindings. Remove the line to return to stock behavior. The combined `autofire_key` setting from the 6.0 preview is ignored. These defaults apply to GUI launches only.
+For other controllers or a stationary display, open **Open Data Folder → ini → macos.ini**. The launcher copies this file only if missing and reads it on each game launch. Set `rotate_menus 0` to keep menus upright. To add a second autofire button, add a line like `autofire_extra JOYCODE_1_SLIDER2_NEG_SWITCH` using the input token for your controller. This adds a separate entry under **Tab → Plugin Options → Autofire** for games without saved bindings. Editing the keyboard binding leaves the second button under global control. Editing or deleting the second button saves a choice for that game. Removing the line affects only games that still use the global binding. The combined `autofire_key` setting from the 6.0 preview is ignored. These defaults apply to GUI launches only.
 
 ## CRT shaders
 
@@ -52,3 +52,16 @@ For other controllers or a stationary display, open **Open Data Folder → ini �
 ## Verification
 
 Run `macos/tests/check.sh "build/macos/ShmupMAME 6.0.1.app"` for the same launcher and packaging tests as CI. Set `SHMUP_TEST_UI=1` in a graphical session to exercise the sidebar. Pass a ROM directory as a second argument for isolated headless tests with Batsugun Special and optionally Progear Japan.
+
+### Windows comparison
+
+With CrossOver installed in `/Applications`, extract the matching Windows release with its `plugins` directory. Supply your own ROM folder and one or more 68000 game names.
+
+```sh
+python3 macos/tests/compare.py "build/macos/ShmupMAME 6.0.1.app" \
+  /path/to/shmupmame_6.0.1.exe /path/to/roms ddonpach batsugunsp progearj ket espgal ddonpachl2
+```
+
+The test creates a temporary bottle and isolated game settings. It compares 3,000 frames of main CPU registers, a work RAM region and raw video against Windows, first with the native binary alone and then with the launcher helper, TATE and an extra autofire binding. All runs insert a credit and press Start. A control run omits movement and firing and must differ on all three measures. Other games may need different startup timing or RAM selection.
+
+This checks reproducibility with scripted game inputs. It does not measure physical input latency, audio, shader output or accuracy against arcade hardware.

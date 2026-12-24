@@ -7,6 +7,10 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 clang -fobjc-arc -Wall -Wextra -Werror -framework Cocoa -framework UniformTypeIdentifiers \
 	"$tests/LauncherTests.m" -o "$scratch/test"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$tests/../Info.plist")"
+for key in CFBundleVersion CFBundleShortVersionString; do
+	test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$contents/Info.plist")" = "$version"
+done
 test -s "$contents/Resources/launcher-plugins/shmupsettings/init.lua"
 test -s "$contents/Resources/launcher-plugins/shmupsettings/plugin.json"
 "$scratch/test" "$contents/Resources" "$scratch/data"
@@ -23,17 +27,38 @@ cat > probe.lua <<'LUA'
 local target = manager.machine.render.ui_target
 print(string.format('Rotation %d UI %d', target.orientation, target.ui_container.orientation))
 local loader = require('autofire/autofire_save')
-local buttons = loader:load_settings()
-local keys = {}
-for i, button in ipairs(buttons) do
-	assert(button.button and button.on_frames == 2 and button.off_frames == 2)
-	assert(button.port == buttons[1].port and button.mask == buttons[1].mask)
-	keys[i] = button.key_cfg
+-- Inspect the real button list when the plugin stops. Loading a second
+-- copy would replace the snapshot used to detect edits.
+local save = loader.save_settings
+function loader:save_settings(buttons)
+	local rows = {}
+	for i, button in ipairs(buttons) do
+		assert(button.button and button.off_frames == 2)
+		assert(button.port == buttons[1].port)
+		if os.getenv('SHMUP_TEST_EDIT') == 'check_remap' then
+			assert(button.mask == (i == 1 and 32 or 16))
+		else
+			assert(button.mask == buttons[1].mask)
+		end
+		rows[i] = button.key_cfg .. (button.on_frames == 2 and '' or ':' .. button.on_frames)
+	end
+	print('Buttons [' .. table.concat(rows, ',') .. ']')
+	local edit = os.getenv('SHMUP_TEST_EDIT')
+	if edit == 'remove' then table.remove(buttons, 2) end
+	if edit == 'timing' then buttons[1].on_frames = 3 end
+	if edit == 'remap' then
+		local b = buttons[1]
+		local field = manager.machine.ioport.ports[b.port]:field(32)
+		assert(field and field.type == manager.machine.ioport:token_to_input_type('P1_BUTTON2'))
+		b.mask, b.type, b.button = 32, field.type, field
+	end
+	if edit == 'extra' then buttons[2].on_frames = 4 end
+	save(self, buttons)
 end
-print('Buttons [' .. table.concat(keys, ',') .. ']')
 LUA
 run_game() {
 	local game="$1" rotation="$2" expected="$3" keys="$4"
+	export SHMUP_TEST_EDIT="${5:-}"
 	printf '<mameconfig version="10"><system name="%s"><video><target index="0" rotate="%s"/></video></system></mameconfig>\n' \
 		"$game" "$rotation" > "cfg/$game.cfg"
 	"$contents/MacOS/shmupmame-bin" "$game" -homepath . -inipath ini -rompath "$roms" \
@@ -69,4 +94,28 @@ done
 if [[ -f "$roms/progearj.zip" ]]; then
 	run_game progearj 0 '0 UI 0' "KEYCODE_LSHIFT,$r2"
 fi
+# Remove only the extra button. Playing once without a global setting
+# must not delete the saved Shift-only override.
+rm autofire/batsugunsp.cfg
+run_game batsugunsp 0 '0 UI 0' "KEYCODE_LSHIFT,$r2" remove
+cp "$contents/Resources/ini/macos.ini" ini/
+run_game batsugunsp 0 '0 UI 0' KEYCODE_LSHIFT
+test -f autofire/batsugunsp.cfg
+echo "autofire_extra $r2" >> ini/macos.ini
+run_game batsugunsp 0 '0 UI 0' KEYCODE_LSHIFT
+# An edit to Shift must not freeze an inherited trigger.
+rm autofire/batsugunsp.cfg
+run_game batsugunsp 0 '0 UI 0' "KEYCODE_LSHIFT,$r2" timing
+if grep -Fq "$r2" autofire/batsugunsp.cfg; then exit 1; fi
+cp "$contents/Resources/ini/macos.ini" ini/
+run_game batsugunsp 0 '0 UI 0' 'KEYCODE_LSHIFT:3'
+echo 'autofire_extra KEYCODE_RSHIFT' >> ini/macos.ini
+run_game batsugunsp 0 '0 UI 0' 'KEYCODE_LSHIFT:3,KEYCODE_RSHIFT' extra
+# An edit to the extra itself deliberately makes it game-specific.
+echo "autofire_extra $r2" >> ini/macos.ini
+run_game batsugunsp 0 '0 UI 0' 'KEYCODE_LSHIFT:3,KEYCODE_RSHIFT:4'
+# A remap of the keyboard row must not move the inherited trigger.
+rm autofire/batsugunsp.cfg
+run_game batsugunsp 0 '0 UI 0' "KEYCODE_LSHIFT,$r2" remap
+run_game batsugunsp 0 '0 UI 0' "KEYCODE_LSHIFT,$r2" check_remap
 echo 'Rotation and autofire checks passed'
