@@ -217,13 +217,23 @@ if [[ "${DO_DMG}" -eq 1 ]]; then
 	ditto "${APP_DIR}" "${DMG_STAGE}/${APP_NAME}"
 	ln -s /Applications "${DMG_STAGE}/Applications"
 	echo "==> Creating ${DMG_PATH}"
-	hdiutil create \
-		-volname "ShmupMAME ${APP_VERSION}" \
-		-srcfolder "${DMG_STAGE}" \
-		-ov \
-		-format UDZO \
-		-imagekey zlib-level=9 \
-		"${DMG_PATH}"
+	# A runner can briefly hold the staging volume open after hdiutil copies it.
+	for attempt in 1 2 3; do
+		if message="$(LC_ALL=C hdiutil create \
+			-volname "ShmupMAME ${APP_VERSION}" \
+			-srcfolder "${DMG_STAGE}" \
+			-ov -format UDZO -imagekey zlib-level=9 \
+			"${DMG_PATH}" 2>&1)"; then
+			break
+		fi
+		echo "$message" >&2
+		if [[ "$message" != *"Resource busy"* || "$attempt" -eq 3 ]]; then
+			exit 1
+		fi
+		echo "==> Retrying DMG creation in $((attempt * 5)) seconds"
+		sleep "$((attempt * 5))"
+	done
+	hdiutil verify "${DMG_PATH}" >/dev/null
 	rm -rf "${DMG_STAGE}"
 	echo "==> DMG ready: ${DMG_PATH} ($(du -sh "${DMG_PATH}" | cut -f1))"
 fi
