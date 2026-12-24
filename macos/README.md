@@ -1,10 +1,10 @@
 <img src="AppIcon.png" width="96" alt="ShmupMAME">
 
-# ShmupMAME 6.0 for macOS (arm64)
+# ShmupMAME 6.0.1 for macOS (arm64)
 
-Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.289, Dec 2026). Core emulation, run-ahead, sprite buffer bypasses and Loop 2 hacks are unchanged. A macOS helper rotates the menu and applies optional autofire defaults in memory. The bundled upstream plugins and controller files stay intact.
+Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0.1** (MAME 0.289, Dec 2026). The macOS build uses the 6.0.1 source overlay, including its fix for the Psikyo SH-2 sprite buffer bypass. A macOS helper rotates the menu and supports an optional extra autofire button. The bundled upstream plugins and controller files stay intact.
 
-## Minimal changes from upstream ShmupMAME 6.0
+## Minimal changes from upstream ShmupMAME 6.0.1
 - **`macos/`**: native dark-mode AppKit library window (`ShmupMAME.m`), `Info.plist`, `AppIcon.icns`, and `build.sh`.
 - **`src/osd/` (`#ifdef SDLMAME_MACOSX` only)**: Retina HiDPI (`SDL_WINDOW_ALLOW_HIGHDPI` + `SDL_GetWindowSizeInPixels()`), pixel-coord mouse scaling (`uses_pixel_coords()`), `SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH`, and in-place macOS Space fullscreen toggling.
 - **`ini/ui.ini`**: `menu_pause 1`, compact dark Tab menu (`font_rows 34`, opaque background `ff14171f`, slightly translucent text/hover overlays).
@@ -17,10 +17,10 @@ Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.
   - Optional local previews: add your own PNGs under `snap/<shortname>.png` or `snap/<shortname>/0000.png`.
   - `Favorites` starts empty in the native launcher (since `Loop 2` has its own dedicated tab).
   - To edit `ini/mame.ini` directly (e.g. `glsl_shader_mame0 none`), pick **`Custom (mame.ini)`** in the sidebar.
-- **Portable mode:** create an empty `portable.txt` next to `ShmupMAME 6.0.app` to store data in that folder instead.
+- **Portable mode:** create an empty `portable.txt` next to `ShmupMAME 6.0.1.app` to store data in that folder instead.
 - **CLI mode:** passing arguments runs `shmupmame-bin` directly while preserving bundled resource paths:
   ```sh
-  "./ShmupMAME 6.0.app/Contents/MacOS/ShmupMAME" ddonpach -window
+  "./ShmupMAME 6.0.1.app/Contents/MacOS/ShmupMAME" ddonpach -window
   ```
 
 ## Controls tip on macOS
@@ -39,11 +39,11 @@ Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.
 
 ## Launcher defaults
 
-**R2 or Left Shift** activates Player 1 Button 1 autofire. The upstream Autofire plugin must be enabled. It chooses the correct input port and keeps its usual two frames on, two frames off. A saved `autofire/<shortname>.cfg` takes priority, including an empty list that disables autofire for one game.
+**Left Shift** is the stock Player 1 Button 1 autofire key. The upstream Autofire plugin must be enabled. It chooses the correct input port and keeps its usual two frames on, two frames off. A saved `autofire/<shortname>.cfg` takes priority, including an empty list that disables autofire for one game.
 
 **TATE menus** follow the rotation selected under **Tab → Video Options → Screen → Rotate**. The helper leaves the saved game rotation alone.
 
-For other controllers or a stationary display, open **Open Data Folder → ini → macos.ini**. The launcher copies this file only if missing and reads it on each game launch. Set `rotate_menus 0` to keep menus upright. Set `autofire_key` to a MAME input sequence from a working per-game binding, or comment out that line to use the stock plugin unchanged. These defaults apply to GUI launches only.
+For other controllers or a stationary display, open **Open Data Folder → ini → macos.ini**. The launcher copies this file only if missing and reads it on each game launch. Set `rotate_menus 0` to keep menus upright. To add a second autofire button, add a line like `autofire_extra JOYCODE_1_SLIDER2_NEG_SWITCH` using the input token for your controller. This adds a separate entry under **Tab → Plugin Options → Autofire** for games without saved bindings. Remove the line to return to stock behavior. The combined `autofire_key` setting from the 6.0 preview is ignored. These defaults apply to GUI launches only.
 
 ## CRT shaders
 
@@ -51,4 +51,4 @@ For other controllers or a stationary display, open **Open Data Folder → ini �
 
 ## Verification
 
-Run `macos/tests/check.sh "build/macos/ShmupMAME 6.0.app"` for the same launcher and packaging tests as CI. Set `SHMUP_TEST_UI=1` in a graphical session to exercise the sidebar. Pass a ROM directory as a second argument for isolated headless tests with Batsugun Special and optionally Progear Japan.
+Run `macos/tests/check.sh "build/macos/ShmupMAME 6.0.1.app"` for the same launcher and packaging tests as CI. Set `SHMUP_TEST_UI=1` in a graphical session to exercise the sidebar. Pass a ROM directory as a second argument for isolated headless tests with Batsugun Special and optionally Progear Japan.

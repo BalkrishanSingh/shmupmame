@@ -22,9 +22,18 @@ echo 'plugin dummy' >> ini/mame.ini
 cat > probe.lua <<'LUA'
 local target = manager.machine.render.ui_target
 print(string.format('Rotation %d UI %d', target.orientation, target.ui_container.orientation))
+local loader = require('autofire/autofire_save')
+local buttons = loader:load_settings()
+local keys = {}
+for i, button in ipairs(buttons) do
+	assert(button.button and button.on_frames == 2 and button.off_frames == 2)
+	assert(button.port == buttons[1].port and button.mask == buttons[1].mask)
+	keys[i] = button.key_cfg
+end
+print('Buttons [' .. table.concat(keys, ',') .. ']')
 LUA
 run_game() {
-	local game="$1" rotation="$2" expected="$3"
+	local game="$1" rotation="$2" expected="$3" keys="$4"
 	printf '<mameconfig version="10"><system name="%s"><video><target index="0" rotate="%s"/></video></system></mameconfig>\n' \
 		"$game" "$rotation" > "cfg/$game.cfg"
 	"$contents/MacOS/shmupmame-bin" "$game" -homepath . -inipath ini -rompath "$roms" \
@@ -33,31 +42,31 @@ run_game() {
 		-seconds_to_run 2 -autoboot_script probe.lua -autoboot_delay 0 -verbose >log 2>&1 || { cat log; exit 1; }
 	grep -Fq "Starting plugin dummy" log || { cat log; exit 1; }
 	grep -F "Rotation $expected" log || { cat log; exit 1; }
+	grep -F "Buttons [$keys]" log || { cat log; exit 1; }
 	if [[ "$rotation" != 0 ]]; then grep -q "rotate=\"$rotation\"" "cfg/$game.cfg"; fi
 	if grep -Ei 'lua error|error running|error loading' log; then exit 1; fi
 }
 r2=JOYCODE_1_SLIDER2_NEG_SWITCH
-run_game batsugunsp 270 '6 UI 0'
-grep -F "Launcher autofire: KEYCODE_LSHIFT OR $r2" log
+# A fresh installation gets the unmodified upstream default.
+run_game batsugunsp 270 '6 UI 0' KEYCODE_LSHIFT
 test ! -e autofire/batsugunsp.cfg
-run_game batsugunsp 90 '5 UI 0'
-run_game batsugunsp 0 '0 UI 0'
+echo "autofire_extra $r2 # local second button" >> ini/macos.ini
+run_game batsugunsp 90 '5 UI 0' "KEYCODE_LSHIFT,$r2"
+run_game batsugunsp 0 '0 UI 0' "KEYCODE_LSHIFT,$r2"
+test ! -e autofire/batsugunsp.cfg
 echo '[]' > autofire/batsugunsp.cfg
 echo 'rotate_menus 0' >> ini/macos.ini
-run_game batsugunsp 270 '6 UI 5'
-if grep -F 'Launcher autofire:' log; then exit 1; fi
+run_game batsugunsp 270 '6 UI 5' ''
 grep -Fq '[]' autofire/batsugunsp.cfg
-# Left Shift is normally discarded as redundant by the stock saver. It is
-# an explicit per-game override when the launcher default is R2.
-echo '[{"port":":IN1","type":"P1_BUTTON1","mask":16,"key":"KEYCODE_LSHIFT","on_frames":2,"off_frames":2}]' > autofire/batsugunsp.cfg
-for key in "$r2" KEYCODE_LSHIFT "$r2"; do
-	printf 'rotate_menus 1\nautofire_key %s # per-launch default\n' "$key" > ini/macos.ini
-	run_game batsugunsp 270 '6 UI 0'
-	if grep -F 'Launcher autofire:' log; then exit 1; fi
-	grep -q 'KEYCODE_LSHIFT' autofire/batsugunsp.cfg
+echo 'rotate_menus 1' >> ini/macos.ini
+# A saved game can disable the extra button or already bind the trigger.
+for key in KEYCODE_LSHIFT "$r2"; do
+	printf '[{"port":":IN1","type":"P1_BUTTON1","mask":16,"key":"%s","on_frames":2,"off_frames":2}]' "$key" > saved.cfg
+	cp saved.cfg autofire/batsugunsp.cfg
+	run_game batsugunsp 270 '6 UI 0' "$key"
+	cmp saved.cfg autofire/batsugunsp.cfg
 done
 if [[ -f "$roms/progearj.zip" ]]; then
-	run_game progearj 0 '0 UI 0'
-	grep -F "Launcher autofire: $r2" log
+	run_game progearj 0 '0 UI 0' "KEYCODE_LSHIFT,$r2"
 fi
 echo 'Rotation and autofire checks passed'

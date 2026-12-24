@@ -12,51 +12,51 @@ local function align_menu()
 	end
 end
 
-local function use_hotkey(home, sequence)
-	-- Decorate only the settings boundary. The stock plugin finds the correct
-	-- port and mask, runs its own frame counter and handles the in-game menu.
+-- Only installed when the player opts in. Leave per-game files (including
+-- an empty list) alone and borrow the stock button's port and timing.
+local function add_hotkey(home, sequence)
 	local settings = require('autofire/autofire_save')
 	local load, save = settings.load_settings, settings.save_settings
-	local inherited
-	function settings:load_settings()
-		inherited = nil
-		local buttons = load(self)
-		-- Keep explicit Shift overrides even when the global key temporarily
-		-- returns to Shift. No serialized button list can match JSON null.
-		-- Leave nil alone for games without a default button.
-		if self.default_json then self.default_json = 'null' end
-		local filename = home .. '/autofire/' .. emu.romname() .. '.cfg'
-		if lfs.attributes(filename) or #buttons ~= 1 then return buttons end
+	local initial
 
-		local button = buttons[1]
-		if button.key_cfg == 'KEYCODE_LSHIFT' and button.button then
-			local input = manager.machine.input
-			local key = input:seq_from_tokens(sequence)
-			if key.empty or key.is_default or not key.is_valid then
-				emu.print_error('Invalid autofire_key in macos.ini, using Left Shift')
-			else
-				button.key = key
-				-- A disconnected controller serializes as UNKNOWN. Retain its real token.
-				button.key_cfg = sequence
-			end
-			inherited = {}
-			for _, key in ipairs({'port', 'mask', 'type', 'key_cfg', 'on_frames', 'off_frames'}) do
-				inherited[key] = button[key]
-			end
-			emu.print_verbose('Launcher autofire: ' .. button.key_cfg .. ' on ' .. button.port)
+	-- Ignore runtime fields such as the running autofire counter.
+	local function bindings(buttons)
+		local result = {}
+		for i, b in ipairs(buttons) do
+			result[i] = table.concat({b.port, b.mask, b.type, b.key_cfg, b.on_frames, b.off_frames}, '\0')
 		end
+		return table.concat(result, '\n')
+	end
+
+	function settings:load_settings()
+		local buttons = load(self)
+		local base = buttons[1]
+		local filename = home .. '/autofire/' .. emu.romname() .. '.cfg'
+		if not lfs.attributes(filename) and #buttons == 1 and base.button and base.key_cfg ~= sequence then
+			local key = manager.machine.input:seq_from_tokens(sequence)
+			if key.empty or key.is_default or not key.is_valid then
+				emu.print_error('Invalid autofire_extra in macos.ini, keeping stock controls')
+			else
+				buttons[2] = {
+					port = base.port, mask = base.mask, type = base.type, button = base.button,
+					on_frames = base.on_frames, off_frames = base.off_frames,
+					key = key, key_cfg = sequence, counter = 0
+				}
+			end
+		end
+		initial = bindings(buttons)
 		return buttons
 	end
 
 	function settings:save_settings(buttons)
-		-- Inheriting must not create a per-game file that pins today's default.
-		if inherited and #buttons == 1 then
-			for key, value in pairs(inherited) do
-				if buttons[1][key] ~= value then return save(self, buttons) end
-			end
-			return
-		end
-		return save(self, buttons)
+		-- An unchanged global binding must never get pinned to one game.
+		if bindings(buttons) == initial then return end
+		-- Removing just the extra button leaves a deliberate Shift-only
+		-- override. The stock saver would otherwise discard that choice.
+		local default = self.default_json
+		if default then self.default_json = 'null' end
+		save(self, buttons)
+		self.default_json = default
 	end
 end
 
@@ -71,8 +71,8 @@ function plugin.startplugin()
 	end
 	file:close()
 	if options.rotate_menus == '1' then emu.register_frame_done(align_menu) end
-	if options.autofire_key and options.autofire_key ~= '' then
-		use_hotkey(home, options.autofire_key)
+	if options.autofire_extra and options.autofire_extra ~= '' then
+		add_hotkey(home, options.autofire_extra)
 	end
 end
 

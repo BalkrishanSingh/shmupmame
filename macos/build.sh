@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${ROOT_DIR}/macos/Info.plist" 2>/dev/null || echo "6.0")"
+APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${ROOT_DIR}/macos/Info.plist" 2>/dev/null || echo "6.0.1")"
 APP_NAME="ShmupMAME ${APP_VERSION}.app"
 OUT_DIR="${ROOT_DIR}/build/macos"
 MAME_BIN=""

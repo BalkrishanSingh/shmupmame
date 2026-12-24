@@ -30,7 +30,9 @@ int main(int argc, const char *argv[]) {
         NSString *ini = [env.dataPath stringByAppendingPathComponent:@"ini/macos.ini"];
         NSString *defaults = [NSString stringWithContentsOfFile:ini encoding:NSUTF8StringEncoding error:nil];
         assert([defaults containsString:@"rotate_menus 1"]);
-        assert([defaults containsString:@"autofire_key KEYCODE_LSHIFT OR JOYCODE_1_SLIDER2_NEG_SWITCH"]);
+        for (NSString *line in [defaults componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+            assert(![line hasPrefix:@"autofire_"]);
+        }
         assert([@"rotate_menus 0" writeToFile:ini atomically:YES encoding:NSUTF8StringEncoding error:nil]);
         SMEnsureDataDirectory(env);
         assert([[NSString stringWithContentsOfFile:ini encoding:NSUTF8StringEncoding error:nil] isEqual:@"rotate_menus 0"]);
