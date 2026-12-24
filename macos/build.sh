@@ -170,15 +170,21 @@ fi
 
 # Bundle immutable defaults and assets (user data lives in ~/Library/Application Support/ShmupMAME)
 mkdir -p "${RESOURCES}/ini" "${RESOURCES}/ctrlr" "${RESOURCES}/glsl"
-cp "${ROOT_DIR}/ini/mame.ini" "${ROOT_DIR}/ini/plugin.ini" "${ROOT_DIR}/ini/ui.ini" "${RESOURCES}/ini/"
+cp "${ROOT_DIR}/ini/mame.ini" "${ROOT_DIR}/ini/plugin.ini" "${ROOT_DIR}/ini/ui.ini" "${ROOT_DIR}/macos/macos.ini" "${RESOURCES}/ini/"
 cp "${ROOT_DIR}/ctrlr/shmupmame.cfg" "${RESOURCES}/ctrlr/"
 cp "${ROOT_DIR}/glsl/"*.vsh "${ROOT_DIR}/glsl/"*.fsh "${RESOURCES}/glsl/"
+for shader in "${ROOT_DIR}"/macos/glsl/*_rgb32_dir.fsh; do
+	cp "$shader" "${RESOURCES}/glsl/"
+	cp "${ROOT_DIR}/macos/glsl/crt.vsh" "${RESOURCES}/glsl/$(basename "$shader" _rgb32_dir.fsh).vsh"
+done
+cp "${ROOT_DIR}/docs/legal/GPL-2.0" "${RESOURCES}/"
 for doc in "${ROOT_DIR}"/readme_shmupmame_*.txt "${ROOT_DIR}/disabling_crt_effect.txt"; do
 	[[ -f "${doc}" ]] && cp "${doc}" "${RESOURCES}/"
 done
 
 # Bundle plugins
 ditto "${ROOT_DIR}/plugins" "${RESOURCES}/plugins"
+ditto "${ROOT_DIR}/macos/shmupsettings" "${RESOURCES}/launcher-plugins/shmupsettings"
 
 # Bundle full BGFX directory (validation checks shaders across backends) + CRT/mask artwork PNGs
 mkdir -p "${RESOURCES}/artwork/bgfx"

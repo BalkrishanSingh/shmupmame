@@ -1,6 +1,8 @@
+<img src="AppIcon.png" width="96" alt="ShmupMAME">
+
 # ShmupMAME 6.0 for macOS (arm64)
 
-Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.289, Dec 2026). All core emulation, run-ahead, sprite buffer bypasses, plugins, controller configs, and Loop 2 hacks stay pure upstream ShmupMAME.
+Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.289, Dec 2026). Core emulation, run-ahead, sprite buffer bypasses and Loop 2 hacks are unchanged. A macOS helper rotates the menu and applies optional autofire defaults in memory. The bundled upstream plugins and controller files stay intact.
 
 ## Minimal changes from upstream ShmupMAME 6.0
 - **`macos/`**: native dark-mode AppKit library window (`ShmupMAME.m`), `Info.plist`, `AppIcon.icns`, and `build.sh`.
@@ -22,7 +24,7 @@ Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.
   ```
 
 ## Controls tip on macOS
-- ShmupMAME defaults (`ctrlr/shmupmame.cfg`) bind P1 buttons to **`Z / X / C / V / A / S / D`** with **`Left Shift`** free for 15 Hz autofire. Prefer `Z/X/C` over the legacy `LCtrl`/`LAlt`/`Space` aliases on macOS, since `Ctrl+Arrows` and `Ctrl+Space` collide with Mission Control and input-source switching.
+- ShmupMAME defaults (`ctrlr/shmupmame.cfg`) bind P1 buttons to **`Z / X / C / V / A / S / D`** with **`Left Shift`** free for autofire. Prefer `Z/X/C` over the legacy `LCtrl`/`LAlt`/`Space` aliases on macOS, since `Ctrl+Arrows` and `Ctrl+Space` collide with Mission Control and input-source switching.
 - In-game shortcuts: **`Esc`** quit, **`Tab`** menu (pauses game), **`F5`** pause, **`~`** OSD sliders (run-ahead / sprite buffer bypass / shader tuning).
 - Launcher shortcuts: **`Return`** play, **`⌘D`** favorite, **`⌘F`** search, **`⌘1–⌘5`** tabs, **`⌘O`** add ROMs, **`⌘R`** refresh, **`⌘.`** stop running game.
 
@@ -34,3 +36,19 @@ Thin native Apple Silicon UI/UX wrapper over upstream **ShmupMAME 6.0** (MAME 0.
 # Repackage an already-compiled shmupmame-bin (fast)
 ./macos/build.sh --bin /path/to/shmupmame-bin --sdl-framework /path/to/SDL2.framework --dmg
 ```
+
+## Launcher defaults
+
+**R2 or Left Shift** activates Player 1 Button 1 autofire. The upstream Autofire plugin must be enabled. It chooses the correct input port and keeps its usual two frames on, two frames off. A saved `autofire/<shortname>.cfg` takes priority, including an empty list that disables autofire for one game.
+
+**TATE menus** follow the rotation selected under **Tab → Video Options → Screen → Rotate**. The helper leaves the saved game rotation alone.
+
+For other controllers or a stationary display, open **Open Data Folder → ini → macos.ini**. The launcher copies this file only if missing and reads it on each game launch. Set `rotate_menus 0` to keep menus upright. Set `autofire_key` to a MAME input sequence from a working per-game binding, or comment out that line to use the stock plugin unchanged. These defaults apply to GUI launches only.
+
+## CRT shaders
+
+**Renderer & Shader** groups CRT effects first. **CRT Aperture** and **CRT Easymode** are OpenGL adaptations of EasyMode’s GPL shaders from [libretro/slang-shaders](https://github.com/libretro/slang-shaders/tree/master/crt/shaders). They use the original preset parameters and account for rotation and letterboxing. **CRT Geom** and **CRT Geom Deluxe** use the bundled Metal chains. Your existing selection is preserved.
+
+## Verification
+
+Run `macos/tests/check.sh "build/macos/ShmupMAME 6.0.app"` for the same launcher and packaging tests as CI. Set `SHMUP_TEST_UI=1` in a graphical session to exercise the sidebar. Pass a ROM directory as a second argument for isolated headless tests with Batsugun Special and optionally Progear Japan.

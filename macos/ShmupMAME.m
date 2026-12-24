@@ -379,14 +379,48 @@ static NSString *SMFindShaderBase(SMEnvironment env, NSString *shaderName) {
     return [[env.resourcesPath stringByAppendingPathComponent:@"glsl"] stringByAppendingPathComponent:shaderName];
 }
 
-static NSArray<NSString *> *SMBaseMameArgs(SMEnvironment env) {
+// Group by appearance. Keep saved IDs independent of the popup order.
+static NSArray<NSDictionary<NSString *, NSString *> *> *SMVisualPresets(void) {
+    return @[
+        @{@"id": @"crt-aperture", @"title": @"CRT Aperture (OpenGL)", @"glsl": @"crt-aperture"},
+        @{@"id": @"crt-easymode", @"title": @"CRT Easymode (OpenGL)", @"glsl": @"crt-easymode"},
+        @{@"id": @"nimitz_crt", @"title": @"Nimitz CRT (OpenGL)", @"glsl": @"nimitz_crt"},
+        @{@"id": @"metal_crt", @"title": @"CRT Geom (Metal)", @"chain": @"crt-geom"},
+        @{@"id": @"metal_crt_deluxe", @"title": @"CRT Geom Deluxe (Metal)", @"chain": @"crt-geom-deluxe"},
+        @{@"id": @"scanline", @"title": @"Scanlines (OpenGL)", @"glsl": @"scanline"},
+        @{@"group": @"pixels", @"id": @"metal_lcd", @"title": @"LCD Grid (Metal)", @"chain": @"lcd-grid"},
+        @{@"id": @"metal_sharp", @"title": @"Sharp Pixels (Metal)", @"chain": @"unfiltered"},
+        @{@"id": @"gl_sharp", @"title": @"Sharp Pixels (OpenGL)"},
+        @{@"group": @"custom", @"id": @"custom", @"title": @"Custom (mame.ini)"},
+    ];
+}
+
+static BOOL SMPresetAvailable(SMEnvironment env, NSDictionary *preset) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (preset[@"chain"]) {
+        NSString *file = [NSString stringWithFormat:@"bgfx/chains/%@.json", preset[@"chain"]];
+        return [files isReadableFileAtPath:[env.resourcesPath stringByAppendingPathComponent:file]];
+    }
+    if (preset[@"glsl"]) {
+        NSString *base = SMFindShaderBase(env, preset[@"glsl"]);
+        return [files isReadableFileAtPath:[base stringByAppendingString:@".vsh"]] &&
+               [files isReadableFileAtPath:[base stringByAppendingString:@"_rgb32_dir.fsh"]];
+    }
+    return YES;
+}
+
+static NSArray<NSString *> *SMBaseMameArgs(SMEnvironment env, BOOL launchGame) {
     NSMutableArray<NSString *> *args = [NSMutableArray array];
     NSString *res = env.resourcesPath;
     [args addObjectsFromArray:@[@"-homepath", env.dataPath]];
     [args addObjectsFromArray:@[@"-inipath", [env.dataPath stringByAppendingPathComponent:@"ini"]]];
     [args addObjectsFromArray:@[@"-ctrlrpath", SMResolveSearchPath(env.dataPath, [res stringByAppendingPathComponent:@"ctrlr"], @"ctrlr")]];
     [args addObjectsFromArray:@[@"-artpath", SMResolveSearchPath(env.dataPath, [res stringByAppendingPathComponent:@"artwork"], @"artwork")]];
-    [args addObjectsFromArray:@[@"-pluginspath", SMResolveSearchPath(env.dataPath, [res stringByAppendingPathComponent:@"plugins"], @"plugins")]];
+    NSString *plugins = SMResolveSearchPath(env.dataPath, [res stringByAppendingPathComponent:@"plugins"], @"plugins");
+    // Discover the launcher helper only for GUI games. Passing -plugin would
+    // replace any additional plugins selected in the user's mame.ini.
+    if (launchGame) plugins = [plugins stringByAppendingFormat:@";%@/launcher-plugins", res];
+    [args addObjectsFromArray:@[@"-pluginspath", plugins]];
     NSString *bgfxDir = [res stringByAppendingPathComponent:@"bgfx"];
     if ([[NSFileManager defaultManager] fileExistsAtPath:bgfxDir]) {
         [args addObjectsFromArray:@[@"-bgfx_path", bgfxDir]];
@@ -549,8 +583,6 @@ static BOOL SMAddRomPathsToIni(SMEnvironment env, NSArray<NSString *> *paths, NS
         }
         NSString *rawValue = valueStart < activeLine.length ? [activeLine substringFromIndex:valueStart] : @"";
         NSString *value = [rawValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        NSUInteger trailingLength = rawValue.length - [rawValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length;
-        NSString *trailingWhitespace = trailingLength > 0 ? [rawValue substringFromIndex:rawValue.length - trailingLength] : @"";
 
         if ([value hasPrefix:@"\""] && [value hasSuffix:@"\""] && value.length >= 2) {
             NSString *inner = [value substringWithRange:NSMakeRange(1, value.length - 2)];
@@ -1357,7 +1389,6 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
 @property (nonatomic, strong) NSMutableDictionary *settings;
 @property (nonatomic, assign) SMFilterMode filterMode;
 @property (nonatomic, assign) BOOL userSelectedFilter;
-@property (nonatomic, assign) BOOL hasBgfx;
 @property (nonatomic, assign) BOOL isLoadingCatalog;
 @property (nonatomic, assign) NSUInteger rescanGeneration;
 @property (nonatomic, strong) NSTask *activeGameTask;
@@ -1385,7 +1416,6 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
         _filterMode = SMFilterAvailable;
         _hoveredRow = -1;
         _snapshotSelectedRow = -1;
-        _hasBgfx = [[NSFileManager defaultManager] fileExistsAtPath:[env.resourcesPath stringByAppendingPathComponent:@"bgfx"]];
     }
     return self;
 }
@@ -1445,34 +1475,8 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     }
 }
 
-- (NSArray<NSString *> *)visualPresetKeys {
-    return @[
-        @"nimitz_crt",
-        @"scanline",
-        @"metal_sharp",
-        @"metal_crt",
-        @"metal_crt_deluxe",
-        @"metal_lcd",
-        @"gl_sharp",
-        @"custom"
-    ];
-}
-
-- (NSArray<NSString *> *)visualPresetTitles {
-    return @[
-        @"Nimitz CRT (OpenGL)",
-        @"Scanlines (OpenGL)",
-        @"Sharp Pixels (Metal)",
-        @"CRT Geom (Metal)",
-        @"CRT Geom Deluxe (Metal)",
-        @"LCD Grid (Metal)",
-        @"Sharp Pixels (OpenGL)",
-        @"Custom (mame.ini)"
-    ];
-}
-
 - (NSArray<NSString *> *)launchArgsForGame:(NSString *)romName {
-    NSMutableArray<NSString *> *args = [SMBaseMameArgs(self.env) mutableCopy];
+    NSMutableArray<NSString *> *args = [SMBaseMameArgs(self.env, YES) mutableCopy];
 
     NSString *display = self.settings[@"display"];
     if ([display isEqualToString:@"fullscreen"]) {
@@ -1482,30 +1486,23 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     }
 
     NSString *visual = self.settings[@"visual"];
-    if ([visual isEqualToString:@"nimitz_crt"]) {
-        [args addObjectsFromArray:@[
-            @"-video", @"opengl", @"-gl_glsl", @"-gl_glsl_filter", @"0",
-            @"-glsl_shader_mame0", SMFindShaderBase(self.env, @"nimitz_crt"),
-            @"-nofilter"
-        ]];
-    } else if ([visual isEqualToString:@"scanline"]) {
-        [args addObjectsFromArray:@[
-            @"-video", @"opengl", @"-gl_glsl", @"-gl_glsl_filter", @"0",
-            @"-glsl_shader_mame0", SMFindShaderBase(self.env, @"scanline"),
-            @"-nofilter"
-        ]];
-    } else if ([visual isEqualToString:@"gl_sharp"]) {
-        [args addObjectsFromArray:@[@"-video", @"opengl", @"-nogl_glsl", @"-nofilter"]];
-    } else if ([visual hasPrefix:@"metal_"]) {
-        if (self.hasBgfx) {
-            NSString *chain = @"unfiltered";
-            if ([visual isEqualToString:@"metal_crt"]) chain = @"crt-geom";
-            else if ([visual isEqualToString:@"metal_crt_deluxe"]) chain = @"crt-geom-deluxe";
-            else if ([visual isEqualToString:@"metal_lcd"]) chain = @"lcd-grid";
-            [args addObjectsFromArray:@[@"-video", @"bgfx", @"-bgfx_backend", @"metal", @"-bgfx_screen_chains", chain, @"-nofilter"]];
-        } else {
-            [args addObjectsFromArray:@[@"-video", @"opengl", @"-nogl_glsl", @"-nofilter"]];
+    NSDictionary *selected = nil;
+    for (NSDictionary *preset in SMVisualPresets()) {
+        if ([visual isEqual:preset[@"id"]] && SMPresetAvailable(self.env, preset)) {
+            selected = preset;
+            break;
         }
+    }
+    if (selected[@"glsl"]) {
+        [args addObjectsFromArray:@[
+            @"-video", @"opengl", @"-gl_glsl", @"-gl_glsl_filter", @"0",
+            @"-glsl_shader_mame0", SMFindShaderBase(self.env, selected[@"glsl"]), @"-nofilter"
+        ]];
+    } else if (selected[@"chain"]) {
+        [args addObjectsFromArray:@[@"-video", @"bgfx", @"-bgfx_backend", @"metal",
+                                    @"-bgfx_screen_chains", selected[@"chain"], @"-nofilter"]];
+    } else if (![visual isEqualToString:@"custom"]) {
+        [args addObjectsFromArray:@[@"-video", @"opengl", @"-nogl_glsl", @"-nofilter"]];
     }
 
     if ([self.settings[@"integerScale"] boolValue]) {
@@ -1710,7 +1707,7 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
             NSTask *task = [[NSTask alloc] init];
             task.executableURL = [NSURL fileURLWithPath:env.mameBinaryPath];
             task.currentDirectoryURL = [NSURL fileURLWithPath:env.dataPath];
-            NSMutableArray<NSString *> *args = [SMBaseMameArgs(env) mutableCopy];
+            NSMutableArray<NSString *> *args = [SMBaseMameArgs(env, NO) mutableCopy];
             [args addObjectsFromArray:@[@"-rompath", [romPaths componentsJoinedByString:@";"], @"-verifyroms"]];
             [args addObjectsFromArray:names];
             task.arguments = args;
@@ -2435,22 +2432,24 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     self.visualPopup.controlSize = NSControlSizeSmall;
     self.visualPopup.font = [NSFont systemFontOfSize:11.5];
     self.visualPopup.autoenablesItems = NO;
-    NSArray<NSString *> *presetKeys = [self visualPresetKeys];
-    NSArray<NSString *> *presetTitles = [self visualPresetTitles];
-    for (NSUInteger i = 0; i < presetKeys.count; i++) {
-        [self.visualPopup addItemWithTitle:presetTitles[i]];
-        if ([presetKeys[i] hasPrefix:@"metal_"] && !self.hasBgfx) {
-            self.visualPopup.itemArray.lastObject.enabled = NO;
-            self.visualPopup.itemArray.lastObject.toolTip = @"BGFX shaders are not bundled in this build.";
-        }
+    for (NSDictionary *preset in SMVisualPresets()) {
+        if (preset[@"group"]) [self.visualPopup.menu addItem:NSMenuItem.separatorItem];
+        [self.visualPopup addItemWithTitle:preset[@"title"]];
+        NSMenuItem *item = self.visualPopup.lastItem;
+        item.representedObject = preset[@"id"];
+        item.enabled = SMPresetAvailable(self.env, preset);
+        if (!item.enabled) item.toolTip = @"This shader is missing from the app bundle.";
     }
     self.visualPopup.target = self;
     self.visualPopup.action = @selector(settingsChanged:);
     self.visualPopup.translatesAutoresizingMaskIntoConstraints = NO;
     [self.visualPopup setAccessibilityTitleUIElement:visualLbl];
-    NSUInteger vIdx = [presetKeys indexOfObject:(self.settings[@"visual"] ?: @"nimitz_crt")];
-    if (vIdx == NSNotFound || ([presetKeys[vIdx] hasPrefix:@"metal_"] && !self.hasBgfx)) vIdx = 0;
-    [self.visualPopup selectItemAtIndex:(NSInteger)vIdx];
+    NSInteger index = [self.visualPopup indexOfItemWithRepresentedObject:self.settings[@"visual"]];
+    if (index < 0 || ![self.visualPopup itemAtIndex:index].enabled) {
+        index = [self.visualPopup indexOfItemWithRepresentedObject:@"gl_sharp"];
+        self.settings[@"visual"] = @"gl_sharp";
+    }
+    [self.visualPopup selectItemAtIndex:index];
     [stack addArrangedSubview:self.visualPopup];
     [self.visualPopup.widthAnchor constraintEqualToAnchor:stack.widthAnchor constant:-24].active = YES;
     [stack setCustomSpacing:6 afterView:self.visualPopup];
@@ -3174,13 +3173,8 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
 }
 
 - (void)settingsChanged:(id)sender {
-    (void)sender;
     self.settings[@"display"] = (self.displayPopup.indexOfSelectedItem == 1) ? @"fullscreen" : @"windowed";
-    NSArray<NSString *> *keys = [self visualPresetKeys];
-    NSInteger idx = self.visualPopup.indexOfSelectedItem;
-    if (idx >= 0 && idx < (NSInteger)keys.count) {
-        self.settings[@"visual"] = keys[(NSUInteger)idx];
-    }
+    self.settings[@"visual"] = self.visualPopup.selectedItem.representedObject;
     self.settings[@"audioLatency"] = @(self.audioLatencyPopup.indexOfSelectedItem + 1);
     self.settings[@"integerScale"] = @(self.integerScaleCheck.state == NSControlStateValueOn);
     self.settings[@"lowLatency"] = @(self.lowLatencyCheck.state == NSControlStateValueOn);
@@ -3188,8 +3182,10 @@ typedef NS_ENUM(NSInteger, SMFilterMode) {
     self.settings[@"singleClickLaunch"] = @(self.singleClickCheck.state == NSControlStateValueOn);
     self.settings[@"showClones"] = @(self.showClonesCheck.state == NSControlStateValueOn);
     [self saveSettings];
-    [self updateFilterCounts];
-    [self applyFiltersResettingSelection:NO];
+    if (sender == self.showClonesCheck) {
+        [self updateFilterCounts];
+        [self applyFiltersResettingSelection:NO];
+    }
 }
 
 - (void)controlTextDidChange:(NSNotification *)notification {

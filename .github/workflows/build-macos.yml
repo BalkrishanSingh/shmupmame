@@ -85,6 +85,7 @@ jobs:
           echo "APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
           "build/macos/ShmupMAME ${APP_VERSION}.app/Contents/MacOS/ShmupMAME" -version
           "build/macos/ShmupMAME ${APP_VERSION}.app/Contents/MacOS/shmupmame-bin" -listfull | sed -n '1,5p'
+          macos/tests/check.sh "build/macos/ShmupMAME ${APP_VERSION}.app"
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4

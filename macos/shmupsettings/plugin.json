@@ -1,0 +1,10 @@
+{
+	"plugin": {
+		"name": "shmupsettings",
+		"description": "ShmupMAME launcher preferences for macOS",
+		"version": "1.0.0",
+		"author": "ShmupMAME macOS contributors",
+		"type": "plugin",
+		"start": "true"
+	}
+}
