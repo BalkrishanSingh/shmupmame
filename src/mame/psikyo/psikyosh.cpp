@@ -368,7 +368,7 @@ void psikyosh_state::eeprom_w(u8 data)
 
 INTERRUPT_GEN_MEMBER(psikyosh_state::interrupt)
 {
-	if (shmup_bypass::on()) // shmupmame
+	if (bypass_on()) // shmupmame
 		return;
 	device.execute().set_input_line(4, ASSERT_LINE);
 }
@@ -376,7 +376,7 @@ INTERRUPT_GEN_MEMBER(psikyosh_state::interrupt)
 // shmupmame
 TIMER_DEVICE_CALLBACK_MEMBER(psikyosh_state::delag_irq_scanline)
 {
-	if (!shmup_bypass::on())
+	if (!bypass_on())
 		return;
 	const int vblank_line = m_screen->visible_area().bottom() + 1;
 	const int irq_line = (vblank_line - PSH_DELAG_IRQ_LEAD + m_screen->height()) % m_screen->height();

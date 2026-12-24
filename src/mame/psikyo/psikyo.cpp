@@ -2120,12 +2120,7 @@ void s1945_state::init_s1945()
 	m_audiobank->configure_entries(0, 4, memregion("audiocpu")->base() + 0x200, 0x8000);
 }
 
-// shmupmame: loop 2 start sets
-// s1945: the new-game setup at 0x6424 clears the level at 0xfe2220 (real game returns to
-//        0x5e7a, attract demo to 0x2f70). Levels 0-7 are loop 1, 8-15 loop 2.
-// gunbird: the stage start at 0x136c increments the stage at 0xfe026c, from -1 at a new
-//        game (real game returns to 0x11d4, attract demo to 0xacea). Stages 0-6 are loop 1,
-//        7-13 loop 2.
+// shmupmame
 static const psikyo_state::loop2_config s1945_loop2   = { 0xfe2220, 0xffff0000, 0x643a, 24, 0x5e7a, 8 };
 static const psikyo_state::loop2_config gunbird_loop2 = { 0xfe026c, 0xffff0000, 0x1382,  4, 0x11d4, 7 };
 

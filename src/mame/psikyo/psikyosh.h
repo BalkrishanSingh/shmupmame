@@ -18,6 +18,8 @@
 
 class psikyosh_state : public driver_device
 {
+	static constexpr bool bypass_on() { return false; } // shmupmame
+
 public:
 	psikyosh_state(const machine_config &mconfig, device_type type, const char *tag) :
 		driver_device(mconfig, type, tag),

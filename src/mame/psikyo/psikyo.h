@@ -52,10 +52,7 @@ public:
 	void init_gunbird() ATTR_COLD;
 	void init_gunbirdl2() ATTR_COLD; // shmupmame
 
-	// shmupmame: loop 2 start - when the real game's new-game code sets the stage index
-	// to 0 (identified by the write's PC and the return address on the stack), write the
-	// loop 2 stage 1 index instead. Attract demos use other callers and are left alone.
-	struct loop2_config { offs_t addr; u32 mask; offs_t pc; u32 ret_offset; offs_t ret; u32 stage; };
+	struct loop2_config { offs_t addr; u32 mask; offs_t pc; u32 ret_offset; offs_t ret; u32 stage; }; // shmupmame
 
 	int z80_nmi_r();
 

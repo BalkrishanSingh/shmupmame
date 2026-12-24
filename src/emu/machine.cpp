@@ -162,7 +162,7 @@ void running_machine::start()
 	{
 		std::string_view const src(system().type.source());
 		auto const is = [&src] (std::string_view name) { return (src.size() >= name.size()) && (src.substr(src.size() - name.size()) == name); };
-		shmup_runahead::g_max_frames_bypass = is("psikyo/psikyosh.cpp") ? 1 : is("psikyo/psikyo.cpp") ? 2 : -1; // max while the sprite buffer bypass is on
+		shmup_runahead::g_max_frames_bypass = is("psikyo/psikyo.cpp") ? 2 : -1; // max while the sprite buffer bypass is on
 		if (is("sony/zn.cpp") || is("sony/taitogn.cpp") || is("konami/konamigv.cpp") || is("sega/stv.cpp") || is("konami/nemesis.cpp")
 				|| is("konami/konamigx.cpp") || is("cave/cv1k.cpp") || is("taito/halleys.cpp") || is("taito/darius.cpp") || is("upl/ninjakd2.cpp") || is("sega/model2.cpp"))
 			shmup_runahead::g_max_frames = 0; // PSX based, ST-V, nemesis; GX and CV1K too slow; halleys savestates incomplete

@@ -201,7 +201,7 @@ void psikyosh_state::spriteram_w(offs_t offset, u32 data, u32 mem_mask)
 	COMBINE_DATA(&m_spriteram[offset]);
 
 	// shmupmame
-	if (shmup_bypass::on() && offset >= 0x3800 / 4 && offset < 0x4000 / 4)
+	if (bypass_on() && offset >= 0x3800 / 4 && offset < 0x4000 / 4)
 	{
 		const bool term = ((mem_mask & 0xffff0000) && BIT(data, 30)) || ((mem_mask & 0x0000ffff) && BIT(data, 14));
 		if (term)
@@ -1008,7 +1008,6 @@ void psikyosh_state::video_start()
 	std::fill_n(m_spritebuf.get(), 0x4000/4, 0);
 	save_pointer(NAME(m_spritebuf), 0x4000/4);
 	save_item(NAME(m_list_in_progress)); // shmupmame
-	shmup_bypass::set_available(true); // shmupmame
 	machine().save().register_postload(save_prepost_delegate(FUNC(psikyosh_state::get_sprites), this));
 
 	for (int i = 0; i < 32; i++)
@@ -1061,7 +1060,7 @@ void psikyosh_state::video_start()
 
 u32 psikyosh_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)/* Note the z-buffer on each sprite to get correct priority */
 {
-	if (shmup_bypass::on() && !m_list_in_progress) // shmupmame
+	if (bypass_on() && !m_list_in_progress) // shmupmame
 		snapshot_sprites();
 
 	// show only the priority associated with a given keypress(s) and/or hide sprites/tilemaps
@@ -1124,7 +1123,7 @@ void psikyosh_state::screen_vblank(int state)
 {
 	if (state)
 	{
-		if (!shmup_bypass::on()) // shmupmame
+		if (!bypass_on()) // shmupmame
 			snapshot_sprites();
 		if (m_loop2) // shmupmame
 			loop2_check();

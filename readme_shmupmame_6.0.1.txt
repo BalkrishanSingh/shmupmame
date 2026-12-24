@@ -1,3 +1,9 @@
+Shmupmame 6.0.1 - December 2026
+
+ -Psikyo SH-2 sprite buffer bypass disabled (it caused bugs)
+
+ -------------------------------------------------------------------------------------------------------------------------------------------
+
 Shmupmame 6.0 - December 2026
 
  -Current (Dec 2026) MAME updates
